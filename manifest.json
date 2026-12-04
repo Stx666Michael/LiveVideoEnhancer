@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "Realtime Video Upscaler",
+  "version": "0.1.0",
+  "description": "Upscales and sharpens web video in real time on the GPU (WebGPU / WebGL2), with optional SDR-to-HDR.",
+  "permissions": ["storage", "activeTab"],
+  "action": {
+    "default_title": "Video Upscaler",
+    "default_popup": "popup/popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "all_frames": true,
+      "run_at": "document_idle",
+      "js": [
+        "src/settings.js",
+        "src/shaders/wgsl.js",
+        "src/shaders/glsl.js",
+        "src/gpu/webgpu.js",
+        "src/gpu/webgl2.js",
+        "src/overlay.js",
+        "src/enhancer.js",
+        "src/content.js"
+      ]
+    }
+  ]
+}
