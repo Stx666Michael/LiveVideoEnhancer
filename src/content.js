@@ -73,6 +73,12 @@
       state = vids.length ? 'disabled' : 'none';
       return;
     }
+    if (!settings.upscaleEnabled && !settings.hdrEnabled) {
+      // Both switches off: leave the site's own picture alone.
+      stop();
+      state = vids.length ? 'nothing-on' : 'none';
+      return;
+    }
     let best = null, bestScore = 0;
     for (const v of vids) {
       if (!eligible(v)) continue;
@@ -151,7 +157,7 @@
   if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
     chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       if (msg?.type !== 'vu-status') return;
-      if (enh || state === 'disabled' || state === 'drm' || state === 'cross-origin' || state === 'failed') {
+      if (enh || ['disabled', 'nothing-on', 'drm', 'cross-origin', 'failed'].includes(state)) {
         reply(status());
         return;
       }

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Calibrate HDR display</title>
+  <style>
+    body { margin: 0; background: #000; color: #ccc; font: 14px system-ui, -apple-system, "Segoe UI", sans-serif; display: flex; flex-direction: column; align-items: center; }
+    main { max-width: 640px; padding: 24px; }
+    h1 { font-size: 18px; font-weight: 600; color: #eee; }
+    canvas { width: 320px; height: 320px; display: block; margin: 20px auto; }
+    .row { display: flex; gap: 12px; align-items: center; }
+    input[type=range] { flex: 1; }
+    output { width: 90px; text-align: right; font-variant-numeric: tabular-nums; }
+    button { font: inherit; padding: 6px 16px; border-radius: 6px; border: 1px solid #444; background: #222; color: #eee; cursor: pointer; }
+    #msg { min-height: 1.4em; color: #9c9; }
+    .warn { color: #e3a21a; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Calibrate your display's brightest white</h1>
+    <p>The square is as bright as your screen can go. The cross inside it is drawn at the slider's brightness.
+      Drag right until the cross <b>just disappears</b>, then nudge back until you can barely see it, and save.</p>
+    <p id="warn" class="warn"></p>
+    <canvas id="c" width="640" height="640"></canvas>
+    <div class="row">
+      <input type="range" id="v" min="1" max="16" step="0.1" value="3">
+      <output id="vo"></output>
+    </div>
+    <p class="row"><button id="save" type="button">Save</button><button id="clear" type="button">Forget calibration</button><span id="msg"></span></p>
+    <p>If your monitor does its own tone mapping, the cross may never vanish completely: pick the point where it
+      becomes hard to see. The extension then eases highlights into this maximum instead of clipping them.</p>
+  </main>
+  <script src="../src/settings.js"></script>
+  <script src="calibrate.js"></script>
+</body>
+</html>

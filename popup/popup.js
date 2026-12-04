@@ -1,13 +1,20 @@
 (() => {
   const VU = globalThis.__VU;
   const $ = (id) => document.getElementById(id);
-  const TIER_HINTS = {
-    auto: 'Starts at Balanced and moves between Performance and Quality based on GPU load.',
-    performance: 'Sharpened bicubic, one pass. For older or integrated GPUs and battery saving.',
-    balanced: 'Edge-adaptive upscaling (FSR 1-style) + adaptive sharpening.',
-    quality: 'Adds compression-artifact cleanup, debanding and full-color edge reconstruction.',
-    anime: 'Tuned for line art: cleaner flat colors, crisper and darker lines.',
+  const UP_HINTS = {
+    auto: 'FSRCNNX network when the GPU has room; steps down to lighter methods when it doesn’t.',
+    quality: 'FSRCNNX, a trained upscaling network, with colour from luma. Heaviest; best for live action.',
+    anime: 'Anime4K, a network trained on anime and cartoons. Cleaner lines, flat colours stay flat.',
+    fast: 'Edge-adaptive upscaling (AMD FSR 1 style). Light on the GPU.',
+    performance: 'Sharpened bicubic. For older or integrated GPUs and battery saving.',
   };
+  const PCT = (v) => `${Math.round(v * 100)}%`;
+  const FMT = {
+    sharpness: PCT, hdrReach: PCT, hdrShaping: PCT, hdrWideColor: PCT, hdrColorLights: PCT, hdrStrength: PCT,
+    hdrColorBoost: (v) => `+${Math.round(v * 100)}%`,
+    hdrPeak: (v) => `${(+v).toFixed(1)}× SDR white`,
+  };
+  const SLIDERS = Object.keys(FMT);
 
   let s = null;
   let host = null;
@@ -26,22 +33,24 @@
     $('site').checked = !s.disabledSites.includes(host);
     $('site').disabled = !host;
     $('hostName').textContent = host || 'this page';
-    for (const id of ['tier', 'hdrMode', 'maxOutput']) $(id).value = s[id];
-    for (const id of ['sharpness', 'hdrPeak', 'hdrStrength']) {
-      $(id).value = s[id];
-      $(`${id}V`).textContent = id === 'hdrPeak' ? `${(+s[id]).toFixed(1)}× SDR white` : `${Math.round(s[id] * 100)}%`;
-    }
-    $('compare').checked = s.compare;
-    $('stats').checked = s.stats;
-    $('tierHint').textContent = TIER_HINTS[s.tier] || '';
+    for (const id of ['upscaleEnabled', 'hdrEnabled', 'animeRestore', 'compare', 'stats']) $(id).checked = !!s[id];
+    for (const id of ['upscaleMode', 'hdrMode', 'maxOutput']) $(id).value = s[id];
+    for (const id of SLIDERS) { $(id).value = s[id]; $(`${id}V`).textContent = FMT[id](s[id]); }
+
+    $('upBody').classList.toggle('off', !s.upscaleEnabled);
+    $('hdrBody').classList.toggle('off', !s.hdrEnabled);
+    $('upHint').textContent = UP_HINTS[s.upscaleMode] || '';
+    $('restoreRow').classList.toggle('hidden', s.upscaleMode !== 'anime');
 
     const hdrScreen = matchMedia('(dynamic-range: high)').matches;
     const usesHdr = s.hdrMode === 'hdr' || (s.hdrMode === 'auto' && hdrScreen);
-    $('peakRow').classList.toggle('hidden', !usesHdr);
-    $('strengthRow').classList.toggle('hidden', s.hdrMode === 'off');
-    $('hdrHint').textContent = s.hdrMode === 'off' ? ''
-      : hdrScreen ? 'HDR screen detected: Auto expands highlights above SDR white.'
-      : 'No HDR screen detected: Auto uses the HDR look (local contrast + vibrance).';
+    $('hdrOutRows').classList.toggle('hidden', !usesHdr);
+    $('lookRow').classList.toggle('hidden', usesHdr);
+    $('hdrHint').textContent = s.hdrMode === 'sdr' ? 'Local contrast and vibrance; works on any screen.'
+      : hdrScreen ? 'HDR screen: highlights go brighter than normal white.'
+      : s.hdrMode === 'hdr' ? 'No HDR screen detected: highlights will clip.'
+      : 'No HDR screen detected: using the HDR look instead.';
+    $('calibV').textContent = +s.displayPeak > 0 ? `${(+s.displayPeak).toFixed(1)}× SDR white` : 'not calibrated';
   }
 
   function bind() {
@@ -51,16 +60,21 @@
       if (e.target.checked) set.delete(host); else set.add(host);
       save({ disabledSites: [...set] });
     });
-    for (const id of ['tier', 'hdrMode', 'maxOutput']) {
+    for (const id of ['upscaleEnabled', 'hdrEnabled', 'animeRestore', 'compare', 'stats']) {
+      $(id).addEventListener('change', (e) => { save({ [id]: e.target.checked }); render(); });
+    }
+    for (const id of ['upscaleMode', 'hdrMode', 'maxOutput']) {
       $(id).addEventListener('change', (e) => { save({ [id]: e.target.value }); render(); });
     }
-    for (const id of ['sharpness', 'hdrPeak', 'hdrStrength']) {
+    for (const id of SLIDERS) {
       $(id).addEventListener('input', (e) => { save({ [id]: +e.target.value }); render(); });
     }
-    for (const id of ['compare', 'stats']) {
-      $(id).addEventListener('change', (e) => save({ [id]: e.target.checked }));
-    }
+    $('calibrate').addEventListener('click', () => {
+      chrome.tabs.create({ url: chrome.runtime.getURL('calibrate/calibrate.html') });
+    });
   }
+
+  const esc = (x) => String(x).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
   function showStatus(st) {
     const el = $('status');
@@ -72,25 +86,21 @@
     const msg = {
       active: () => {
         el.classList.add('ok');
-        const parts = [`<b>Active</b> · ${st.backend}${st.fp16 ? ' (fp16)' : ''} · ${st.tier}`];
-        if (st.out) parts.push(`${st.src} → ${st.out}`);
-        if (st.tone) parts.push(st.tone + (st.gpuMs != null ? ` · GPU ${st.gpuMs.toFixed(2)} ms` : ''));
+        const parts = [`<b>Active</b> · ${esc(st.backend)}${st.fp16 ? ' (fp16)' : ''}`];
+        if (st.out) parts.push(`${esc(st.src)} → ${esc(st.out)}`);
+        parts.push(`Upscale: ${esc(st.tier || '—')}`);
+        parts.push(`${esc(st.tone || '')}${st.gpuMs != null ? ` · GPU ${st.gpuMs.toFixed(2)} ms` : ''}`);
         return parts.join('<br>');
       },
       idle: () => 'Video found. It starts once it plays and is at least 320 px wide.',
       disabled: () => 'Turned off for this site.',
-      drm: () => { el.classList.add('warn'); return '<b>DRM-protected video.</b> The browser does not let extensions read its frames, so it can’t be upscaled.'; },
-      recovering: () => {
-        el.classList.add('warn');
-        return `<b>Waiting for the GPU</b> (attempt ${st.attempt || 1}). Retrying automatically; the normal picture shows meanwhile.`;
-      },
-      'cross-origin': () => {
-        el.classList.add('warn');
-        return '<b>This video comes from another site</b> that doesn’t allow reading its frames (often an ad). Upscaling resumes with the next video.';
-      },
+      'nothing-on': () => 'Upscale and HDR are both off.',
+      drm: () => { el.classList.add('warn'); return '<b>DRM-protected video.</b> The browser does not let extensions read its frames.'; },
+      recovering: () => { el.classList.add('warn'); return `<b>Waiting for the GPU</b> (attempt ${st.attempt || 1}). Retrying automatically; the normal picture shows meanwhile.`; },
+      'cross-origin': () => { el.classList.add('warn'); return '<b>This video comes from another site</b> that doesn’t allow reading its frames (often an ad). Upscaling resumes with the next video.'; },
       failed: () => { el.classList.add('warn'); return '<b>Couldn’t process this video.</b>'; },
     }[st.state];
-    el.innerHTML = msg ? msg() : escapeHtml(st.state);
+    el.innerHTML = msg ? msg() : esc(st.state);
     if (st.error && st.state !== 'active') {
       const d = document.createElement('div');
       d.className = 'err';
@@ -98,8 +108,6 @@
       el.append(d);
     }
   }
-
-  const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
   async function main() {
     s = await VU.loadSettings();
@@ -110,6 +118,7 @@
     } catch {}
     render();
     bind();
+    VU.onSettingsChanged((n) => { s = n; render(); });
     const poll = () => {
       if (!tab?.id) return showStatus(null);
       chrome.tabs.sendMessage(tab.id, { type: 'vu-status' }, (st) => {

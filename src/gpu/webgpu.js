@@ -1,7 +1,12 @@
 // WebGPU backend: Metal on macOS / Apple Silicon, D3D12 on Windows.
-// Zero-copy video import (importExternalTexture), fp16 math when the GPU
-// supports 'shader-f16', optional GPU timing via 'timestamp-query', and true
-// HDR output through an extended-range rgba16float canvas.
+// Zero-copy video import (importExternalTexture), trained upscaling networks
+// (src/gpu/cnn.js), HDR analysis (src/shaders/hdr.js), GPU timing via
+// 'timestamp-query', and true HDR output through an extended-range
+// rgba16float canvas.
+//
+// Per frame, each block runs only if its switch needs it:
+//   pre  ->  [HDR analysis: ana1..4, scene]  ->  [upscale: network
+//   (+ EASU to the final size) or EASU]  ->  final (sharpen, deband, HDR/look).
 (() => {
   const VU = (globalThis.__VU ||= {});
 
@@ -37,10 +42,13 @@
     const bgl = (entries) => device.createBindGroupLayout({ entries });
     s.bgl = {
       pre: bgl([samp(0), { binding: 1, visibility: F, externalTexture: {} }, buf(2)]),
-      lum: bgl([samp(0), tex(1), buf(2)]),
       up: bgl([samp(0), tex(1), buf(2)]),
-      final: bgl([samp(0), tex(1), tex(2), tex(3), buf(4)]),
+      ana1: bgl([samp(0), tex(1), buf(2)]),
+      down: bgl([samp(0), tex(1)]),
+      scene: bgl([tex(0), tex(1), buf(2)]),
+      final: bgl([samp(0), tex(1), tex(2), tex(3), tex(4), tex(5), tex(6), tex(7), buf(8)]),
     };
+    s.cnn = new VU.CnnRunner(device, s.sampler);
     current = s;
     return s;
   }
@@ -55,6 +63,13 @@
   // Throw away the shared device (after repeated errors) so the next
   // getShared() starts fresh. Every backend using it gets its lost callback.
   VU.resetGpuDevice = () => { current?.device.destroy(); shared = null; current = null; };
+
+  // Final-pass shader tier per upscale method (sharpening flavour).
+  const FINAL_TIER = { off: 1, perf: 0, easu: 1, easuQ: 2, easuA: 3 };
+  const PRE_TIER = { easuQ: 2, easuA: 3 };
+  const UP_TIER = { easu: 1, easuQ: 2, easuA: 3 };
+
+  let texIds = 0;
 
   class WebGPUBackend {
     static async create(canvas) {
@@ -71,6 +86,7 @@
       this.shared = s;
       this.device = device;
       this.ctx = ctx;
+      this.cnn = s.cnn;
       this.f16 = device.features.has('shader-f16');
       this.ts = device.features.has('timestamp-query');
       this.preferred = navigator.gpu.getPreferredCanvasFormat();
@@ -81,9 +97,13 @@
       this.sampler = s.sampler;
       this.bgl = s.bgl;
       this.tex = {};
-      this.views = {};
-      this.bgs = {};
-      this.u = new Float32Array(16);
+      this.bgs = new Map();
+      this.u = new Float32Array(24);
+      this.u2 = new Float32Array(24);
+      this.tu = new Float32Array(4);
+      this.pp = 0;
+      this.lastT = 0;
+      this.used = { method: null, net: null };
 
       this.lostListener = () => {
         if (this.destroyed) return;
@@ -92,7 +112,11 @@
       };
       s.listeners.add(this.lostListener);
 
-      this.ubuf = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      const U = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST;
+      this.ubuf = device.createBuffer({ size: 96, usage: U });
+      this.ub2 = device.createBuffer({ size: 96, usage: U });
+      this.tbuf = device.createBuffer({ size: 16, usage: U });
+      this.dummy = this.makeTex('dummy', 1, 1);
 
       if (this.ts) {
         this.qs = device.createQuerySet({ type: 'timestamp', count: 2 });
@@ -130,10 +154,11 @@
 
     pipeline(kind, tier) {
       const hdr = kind === 'final' && this.hdrOut;
-      const key = `${kind}|${tier}|${hdr ? 1 : 0}`;
+      const key = `${kind}|${tier}|${hdr ? 1 : 0}|${kind === 'final' ? this.format : ''}`;
       let p = this.pipes.get(key);
       if (p) return p;
-      const code = VU.WGSL[kind]({ tier, hdrOut: hdr, f16: this.f16 && kind === 'up' });
+      const gen = VU.WGSL[kind] || VU.HDR[kind];
+      const code = gen({ tier, hdrOut: hdr, f16: this.f16 && kind === 'up' });
       const module = this.device.createShaderModule({ code, label: key });
       module.getCompilationInfo?.().then((info) => {
         for (const m of info.messages) {
@@ -151,41 +176,50 @@
       return p;
     }
 
-    target(name, w, h) {
-      const t = this.tex[name];
-      if (t && t.width === w && t.height === h) return t;
-      t?.destroy();
-      const nt = this.device.createTexture({
-        label: name, size: [w, h], format: 'rgba16float',
+    makeTex(label, w, h) {
+      const t = this.device.createTexture({
+        label, size: [w, h], format: 'rgba16float',
         usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
       });
-      this.tex[name] = nt;
-      this.views[name] = nt.createView();
-      this.bgs = {};
-      return nt;
+      t.vuId = ++texIds;
+      t.vuView = t.createView();
+      return t;
     }
 
-    bindGroup(key, kind, resources) {
-      let bg = this.bgs[key];
+    // A named texture of the given size; returns [texture, isNew].
+    target(name, w, h) {
+      const t = this.tex[name];
+      if (t && t.width === w && t.height === h) return [t, false];
+      t?.destroy();
+      const nt = this.makeTex(name, w, h);
+      this.tex[name] = nt;
+      this.bgs.clear();
+      return [nt, true];
+    }
+
+    bindGroup(kind, resources) {
+      for (const r of resources) {
+        // Textures made elsewhere (the network runner) get an id + view too.
+        if (r instanceof GPUTexture && !r.vuId) { r.vuId = ++texIds; r.vuView = r.createView(); }
+      }
+      const key = kind + ':' + resources.map((r) => (r.vuId ? 't' + r.vuId : r === this.sampler ? 's' : r.buffer?.label || 'b')).join(',');
+      let bg = this.bgs.get(key);
       if (!bg) {
+        if (this.bgs.size > 64) this.bgs.clear();
         bg = this.device.createBindGroup({
           layout: this.bgl[kind],
-          entries: resources.map((resource, binding) => ({ binding, resource })),
+          entries: resources.map((r, binding) => ({ binding, resource: r.vuView || r })),
         });
-        this.bgs[key] = bg;
+        this.bgs.set(key, bg);
       }
       return bg;
     }
 
-    pass(enc, pipe, bg, view, first, last) {
+    pass(enc, pipe, bg, view, ts) {
       const desc = {
         colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }],
       };
-      if (this.ts && this.timing && (first || last)) {
-        desc.timestampWrites = { querySet: this.qs };
-        if (first) desc.timestampWrites.beginningOfPassWriteIndex = 0;
-        if (last) desc.timestampWrites.endOfPassWriteIndex = 1;
-      }
+      if (ts) desc.timestampWrites = { querySet: this.qs, ...ts };
       const p = enc.beginRenderPass(desc);
       p.setPipeline(pipe);
       p.setBindGroup(0, bg);
@@ -193,57 +227,129 @@
       p.end();
     }
 
-    // o: { tier, tone, sharp, peak, strength, compare, outW, outH }
-    render(video, o) {
-      if (this.lost) throw new Error('WebGPU device lost');
-      const sw = video.videoWidth, sh = video.videoHeight;
-      if (!sw || !sh || video.readyState < 2) return;
-      this.configure(o.tone === 2 && this.supportsHdr);
-
-      const scaleUp = o.outW > sw || o.outH > sh;
-      const useUp = o.tier > 0 && scaleUp;
-      const useLum = o.tone > 0;
-      const lw = Math.ceil(sw / 8), lh = Math.ceil(sh / 8);
-      this.target('pre', sw, sh);
-      this.target('lum', lw, lh);
-      if (useUp) this.target('up', o.outW, o.outH);
-
-      const u = this.u;
+    packParams(u, o, sw, sh, mainW, mainH, lum) {
       u[0] = sw; u[1] = sh; u[2] = o.outW; u[3] = o.outH;
       u[4] = o.sharp; u[5] = o.tone; u[6] = o.peak; u[7] = o.strength;
-      u[8] = o.compare ? 1 : 0; u[9] = (this.frame = (this.frame || 0) + 1) % 1024; u[10] = scaleUp ? 1 : 0; u[11] = 0;
-      u[12] = lw; u[13] = lh; u[14] = 0; u[15] = 0;
-      this.device.queue.writeBuffer(this.ubuf, 0, u);
+      u[8] = o.compare ? 1 : 0; u[9] = (this.frame = ((this.frame || 0) + 1) % 4096); u[10] = o.tone > 0 ? 1 : 0;
+      u[11] = Math.max(1.01, o.headroom || o.peak);
+      u[12] = lum[0]; u[13] = lum[1]; u[14] = mainW; u[15] = mainH;
+      u[16] = o.reach; u[17] = o.shaping; u[18] = o.boost; u[19] = o.wide;
+      u[20] = o.lights; u[21] = o.debug?.plainMaps ? 1 : 0; u[22] = o.debug?.view ? 1 : 0; u[23] = 0;
+    }
+
+    // source: <video> or VideoFrame.
+    // o: { up: 'off'|'perf'|'easu'|'easuQ'|'easuA'|'cnn', net, netFallback, sharp,
+    //      tone: 0 none | 1 HDR look | 2 HDR, peak, headroom, reach, shaping, boost,
+    //      wide, lights, strength, compare, outW, outH }
+    render(source, o) {
+      if (this.lost) throw new Error('WebGPU device lost');
+      const sw = source.videoWidth ?? source.displayWidth;
+      const sh = source.videoHeight ?? source.displayHeight;
+      if (!sw || !sh || (source.readyState !== undefined && source.readyState < 2)) return;
+      this.configure(o.tone === 2 && this.supportsHdr);
+      const dev = this.device;
+      const now = performance.now();
+      const dt = this.lastT ? Math.min(0.25, Math.max(0, (now - this.lastT) / 1000)) : 0;
+      this.lastT = now;
+
+      // Which upscaler actually runs.
+      const scale = Math.max(o.outW / sw, o.outH / sh);
+      let method = o.up;
+      if (method === 'cnn' && scale < 1.3) method = o.netFallback;
+      if (method === 'cnn' && !this.cnn.ready(o.net)) method = o.netFallback;
+      if (method !== 'off' && method !== 'perf' && scale <= 1.01) method = method === 'cnn' ? 'easu' : method;
+      const net = method === 'cnn' ? o.net : null;
+      this.used = { method, net, scale };
+
+      const [pre] = this.target('pre', sw, sh);
+      const useAna = o.tone > 0;
+      let reset = false;
+      let sizes = null;
+      if (useAna) {
+        sizes = VU.anaSizes(sw, sh);
+        const names = ['ana1', 'ana2', 'ana3', 'ana4'];
+        names.forEach((n, i) => { if (this.target(n, ...sizes[i])[1]) reset = true; });
+        for (const k of [0, 1]) if (this.target(`scene${k}`, 1, 1)[1]) reset = true;
+        if (this.toneWas !== true) reset = true;
+      }
+      this.toneWas = useAna;
+
+      const ub = { buffer: this.ubuf };
+      const ub2 = { buffer: this.ub2 };
+      const tb = { buffer: this.tbuf };
+      this.ubuf.label = 'u'; this.ub2.label = 'u2'; this.tbuf.label = 'tb';
 
       // Throws SecurityError for cross-origin (tainted) video; caller handles it.
-      const ext = this.device.importExternalTexture({ source: video });
-      const ub = { buffer: this.ubuf };
-      const preBG = this.device.createBindGroup({
+      const ext = dev.importExternalTexture({ source });
+      const preBG = dev.createBindGroup({
         layout: this.bgl.pre,
         entries: [{ binding: 0, resource: this.sampler }, { binding: 1, resource: ext }, { binding: 2, resource: ub }],
       });
 
       const readback = this.ts ? this.qRead.find((b) => b.mapState === 'unmapped') : null;
-      this.timing = !!readback;
+      const enc = dev.createCommandEncoder();
+      const preTier = method === 'cnn' ? (net.startsWith('fsrcnnx') ? 2 : 0) : (PRE_TIER[method] || 0);
+      this.pass(enc, this.pipeline('pre', preTier), preBG, pre.vuView, readback ? { beginningOfPassWriteIndex: 0 } : null);
 
-      const enc = this.device.createCommandEncoder();
-      const V = this.views;
-      const passes = [[this.pipeline('pre', o.tier), preBG, V.pre]];
-      if (useLum) passes.push([this.pipeline('lum', o.tier), this.bindGroup('lum', 'lum', [this.sampler, V.pre, ub]), V.lum]);
-      if (useUp) passes.push([this.pipeline('up', o.tier), this.bindGroup('up', 'up', [this.sampler, V.pre, ub]), V.up]);
-      const mainView = useUp ? V.up : V.pre;
-      passes.push([
-        this.pipeline('final', o.tier),
-        this.bindGroup(useUp ? 'finalUp' : 'finalPre', 'final', [this.sampler, mainView, V.pre, V.lum, ub]),
-        this.ctx.getCurrentTexture().createView(),
+      // HDR analysis.
+      const cur = this.pp, prev = 1 - this.pp;
+      if (useAna) {
+        this.tu[0] = dt; this.tu[1] = reset || o.debug?.resetScene ? 1 : 0; this.tu[2] = sizes[0][0]; this.tu[3] = sizes[0][1];
+        dev.queue.writeBuffer(this.tbuf, 0, this.tu);
+        const T = this.tex;
+        this.pass(enc, this.pipeline('ana1', 0), this.bindGroup('ana1', [this.sampler, pre, tb]), T.ana1.vuView);
+        this.pass(enc, this.pipeline('down', 0), this.bindGroup('down', [this.sampler, T.ana1]), T.ana2.vuView);
+        this.pass(enc, this.pipeline('down', 0), this.bindGroup('down', [this.sampler, T.ana2]), T.ana3.vuView);
+        this.pass(enc, this.pipeline('down', 0), this.bindGroup('down', [this.sampler, T.ana3]), T.ana4.vuView);
+        this.pass(enc, this.pipeline('scene', 0), this.bindGroup('scene', [T.ana3, T[`scene${prev}`], tb]), T[`scene${cur}`].vuView);
+        this.pp = prev;
+      }
+
+      // Upscale.
+      let main = pre, mainW = sw, mainH = sh;
+      if (method === 'cnn') {
+        let big = this.cnn.encode(enc, net, pre, sw, sh);
+        let bw = sw * 2, bh = sh * 2;
+        if (scale >= 3.5) { big = this.cnn.encode(enc, net, big, bw, bh); bw *= 2; bh *= 2; }
+        if (o.outW > bw * 1.01 || o.outH > bh * 1.01) {
+          // Network output -> final size with full-colour EASU.
+          const [up] = this.target('up', o.outW, o.outH);
+          this.packParams(this.u2, o, bw, bh, bw, bh, [1, 1]);
+          dev.queue.writeBuffer(this.ub2, 0, this.u2);
+          const stage2 = o.stage2 ?? (VU.NETS[net]?.stage2 || 'easu');
+          this.pass(enc, this.pipeline('up', stage2 === 'catmull' ? 4 : 2), this.bindGroup('up', [this.sampler, big, ub2]), up.vuView);
+          main = up; mainW = o.outW; mainH = o.outH;
+        } else {
+          main = big; mainW = bw; mainH = bh;
+        }
+      } else if (UP_TIER[method] && scale > 1.01) {
+        const [up] = this.target('up', o.outW, o.outH);
+        this.pass(enc, this.pipeline('up', UP_TIER[method]), this.bindGroup('up', [this.sampler, pre, ub]), up.vuView);
+        main = up; mainW = o.outW; mainH = o.outH;
+      }
+
+      const lum = useAna ? sizes[1] : [1, 1];
+      this.packParams(this.u, { ...o, sharp: method === 'off' ? 0 : o.sharp }, sw, sh, mainW, mainH, lum);
+      if (o.debug?.noDeband) this.u[10] = 0;
+      dev.queue.writeBuffer(this.ubuf, 0, this.u);
+
+      const T = this.tex, D = this.dummy;
+      const finalTier = method === 'cnn' ? (net.startsWith('fsrcnnx') ? 2 : 3) : FINAL_TIER[method];
+      const fbg = this.bindGroup('final', [
+        this.sampler, main, pre,
+        useAna ? T.ana1 : D, useAna ? T.ana2 : D,
+        useAna ? T.ana3 : D, useAna ? T.ana4 : D, useAna ? T[`scene${cur}`] : D, ub,
       ]);
-      passes.forEach(([pipe, bg, view], i) => this.pass(enc, pipe, bg, view, i === 0, i === passes.length - 1));
+      // o.debugTarget (tests): render into a texture instead of the canvas.
+      const finalView = o.debugTarget ? o.debugTarget.createView() : this.ctx.getCurrentTexture().createView();
+      this.pass(enc, this.pipeline('final', finalTier), fbg, finalView,
+        readback ? { endOfPassWriteIndex: 1 } : null);
 
       if (readback) {
         enc.resolveQuerySet(this.qs, 0, 2, this.qResolve, 0);
         enc.copyBufferToBuffer(this.qResolve, 0, readback, 0, 16);
       }
-      this.device.queue.submit([enc.finish()]);
+      dev.queue.submit([enc.finish()]);
 
       if (readback) {
         readback.mapAsync(GPUMapMode.READ).then(() => {
@@ -261,11 +367,13 @@
       this.shared.listeners.delete(this.lostListener);
       try { this.ctx.unconfigure(); } catch {}
       for (const t of Object.values(this.tex)) t.destroy();
+      this.dummy.destroy();
       this.ubuf.destroy();
+      this.ub2.destroy();
+      this.tbuf.destroy();
       if (this.ts) { this.qs.destroy(); this.qResolve.destroy(); this.qRead.forEach((b) => b.destroy()); }
       this.tex = {};
-      this.views = {};
-      this.bgs = {};
+      this.bgs.clear();
     }
   }
 

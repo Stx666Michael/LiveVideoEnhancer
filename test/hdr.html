@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>HDR measurements</title>
+  <style>
+    body { margin: 16px; background: #111; color: #ddd; font: 13px system-ui, sans-serif; }
+    table { border-collapse: collapse; margin: 8px 0 20px; }
+    th, td { padding: 3px 10px; border-bottom: 1px solid #333; text-align: left; font-variant-numeric: tabular-nums; }
+    .pass { color: #7f7; } .fail { color: #f77; }
+  </style>
+</head>
+<body>
+  <h1 style="font-size:16px">SDR → HDR: measured output (linear, 1.0 = SDR white)</h1>
+  <div id="out">Running…</div>
+  <script src="../src/settings.js"></script>
+  <script>window.__VU.assetBase = '../';</script>
+  <script src="../src/shaders/hdr.js"></script>
+  <script src="../src/shaders/wgsl.js"></script>
+  <script src="../src/gpu/cnn.js"></script>
+  <script src="../src/gpu/webgpu.js"></script>
+  <script src="hdr.js"></script>
+</body>
+</html>

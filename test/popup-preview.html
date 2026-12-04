@@ -15,17 +15,19 @@
     const stub = `<script>
       window.chrome = {
         storage: { sync: {
-          get: async (d) => ({ ...d, ...parent.__store }),
+          get: async (d) => (d === null ? { ...parent.__store } : { ...d, ...parent.__store }),
+          remove: async () => {},
           set: async (p) => { Object.assign(parent.__store, p); } },
           onChanged: { addListener() {} } },
         tabs: {
           query: async () => [{ id: 1, url: 'https://www.youtube.com/watch?v=x' }],
           sendMessage: (_id, _m, cb) => setTimeout(() => cb({ state: 'active', host: 'www.youtube.com',
-            backend: 'WebGPU', fp16: true, tier: 'Balanced', tone: 'HDR', src: '1920×1080', out: '3840×2160', gpuMs: 1.28 }), 50) },
-        runtime: { lastError: null },
+            backend: 'WebGPU', fp16: true, tier: 'FSRCNNX 8', tone: 'HDR · peak 4×', src: '1920×1080', out: '3840×2160', gpuMs: 7.81 }), 50), create: () => {} },
+        runtime2: null,
+        runtime: { lastError: null, getURL: (p) => p },
       };
     <\/script>`;
-    window.__store = store;
+    window.__store = { tier: 'quality', hdrMode: 'off' };
     f.srcdoc = html.replace('<head>', '<head><base href="' + new URL('../popup/', location.href) + '">' + stub);
   });
 </script>

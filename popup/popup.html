@@ -11,52 +11,71 @@
   </header>
 
   <div id="status" class="status">Checking this tab…</div>
+  <label class="row"><span>Enabled on <b id="hostName">this site</b></span><input type="checkbox" id="site"></label>
 
   <section>
-    <label class="row"><span>Enabled on <b id="hostName">this site</b></span><input type="checkbox" id="site"></label>
-    <label class="row"><span>Quality</span>
-      <select id="tier">
-        <option value="auto">Auto (adapts to GPU)</option>
-        <option value="performance">Performance</option>
-        <option value="balanced">Balanced</option>
-        <option value="quality">Quality</option>
-        <option value="anime">Anime / cartoons</option>
-      </select>
-    </label>
-    <p class="hint" id="tierHint"></p>
-    <label class="row col"><span>Sharpness <output id="sharpnessV"></output></span>
-      <input type="range" id="sharpness" min="0" max="1" step="0.05"></label>
+    <div class="head"><h2>Upscale</h2><label class="switch small"><input type="checkbox" id="upscaleEnabled"><span></span></label></div>
+    <div id="upBody">
+      <label class="row"><span>Quality</span>
+        <select id="upscaleMode">
+          <option value="auto">Auto (adapts to GPU)</option>
+          <option value="quality">Quality (FSRCNNX)</option>
+          <option value="anime">Anime (Anime4K)</option>
+          <option value="fast">Fast (FSR 1)</option>
+          <option value="performance">Performance</option>
+        </select>
+      </label>
+      <p class="hint" id="upHint"></p>
+      <label class="row" id="restoreRow"><span>Restore blurry anime</span><input type="checkbox" id="animeRestore"></label>
+      <label class="row col"><span>Sharpness <output id="sharpnessV"></output></span>
+        <input type="range" id="sharpness" min="0" max="1" step="0.05"></label>
+      <label class="row"><span>Max output</span>
+        <select id="maxOutput">
+          <option value="1440">1440p</option>
+          <option value="2160">4K</option>
+          <option value="native">Screen native</option>
+        </select>
+      </label>
+    </div>
   </section>
 
   <section>
-    <label class="row"><span>HDR</span>
-      <select id="hdrMode">
-        <option value="off">Off</option>
-        <option value="auto">Auto</option>
-        <option value="hdr">HDR output</option>
-        <option value="sdr">HDR look (any screen)</option>
-      </select>
-    </label>
-    <p class="hint" id="hdrHint"></p>
-    <label class="row col" id="peakRow"><span>Peak brightness <output id="hdrPeakV"></output></span>
-      <input type="range" id="hdrPeak" min="1.5" max="5" step="0.1"></label>
-    <label class="row col" id="strengthRow"><span>Tone &amp; color strength <output id="hdrStrengthV"></output></span>
-      <input type="range" id="hdrStrength" min="0" max="1" step="0.05"></label>
+    <div class="head"><h2>HDR</h2><label class="switch small"><input type="checkbox" id="hdrEnabled"><span></span></label></div>
+    <div id="hdrBody">
+      <label class="row"><span>Mode</span>
+        <select id="hdrMode">
+          <option value="auto">Auto</option>
+          <option value="hdr">HDR output</option>
+          <option value="sdr">HDR look (any screen)</option>
+        </select>
+      </label>
+      <p class="hint" id="hdrHint"></p>
+      <div id="hdrOutRows">
+        <label class="row col"><span>Peak brightness <output id="hdrPeakV"></output></span>
+          <input type="range" id="hdrPeak" min="1.5" max="12" step="0.5"></label>
+        <label class="row col"><span>Reach <output id="hdrReachV"></output></span>
+          <input type="range" id="hdrReach" min="0" max="1" step="0.05"></label>
+        <label class="row col"><span>Highlight shaping <output id="hdrShapingV"></output></span>
+          <input type="range" id="hdrShaping" min="0" max="1" step="0.05"></label>
+        <label class="row col"><span>Colour boost <output id="hdrColorBoostV"></output></span>
+          <input type="range" id="hdrColorBoost" min="0" max="0.5" step="0.01"></label>
+        <label class="row col"><span>Wide colour <output id="hdrWideColorV"></output></span>
+          <input type="range" id="hdrWideColor" min="0" max="1" step="0.05"></label>
+        <label class="row col"><span>Coloured lights <output id="hdrColorLightsV"></output></span>
+          <input type="range" id="hdrColorLights" min="0" max="1" step="0.05"></label>
+        <div class="row"><span>Display: <b id="calibV"></b></span><button id="calibrate" type="button">Calibrate</button></div>
+      </div>
+      <label class="row col" id="lookRow"><span>HDR look strength <output id="hdrStrengthV"></output></span>
+        <input type="range" id="hdrStrength" min="0" max="1" step="0.05"></label>
+    </div>
   </section>
 
   <section>
-    <label class="row"><span>Max output</span>
-      <select id="maxOutput">
-        <option value="1440">1440p</option>
-        <option value="2160">4K</option>
-        <option value="native">Screen native</option>
-      </select>
-    </label>
     <label class="row"><span>Before / after split</span><input type="checkbox" id="compare"></label>
     <label class="row"><span>Stats overlay</span><input type="checkbox" id="stats"></label>
   </section>
 
-  <footer>Works on regular (non-DRM) video such as YouTube, Twitch and Vimeo. Netflix, Disney+, Prime Video and other DRM services block access to their frames.</footer>
+  <footer>Works on regular (non-DRM) video such as YouTube, bilibili, Twitch and Vimeo. Netflix, Disney+, Prime Video and other DRM services block access to their frames.</footer>
 
   <script src="../src/settings.js"></script>
   <script src="popup.js"></script>

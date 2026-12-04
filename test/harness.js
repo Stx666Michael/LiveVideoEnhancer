@@ -5,9 +5,12 @@
   const VU = globalThis.__VU;
   const q = new URLSearchParams(location.search);
   VU.forceBackend = q.get('backend') || undefined;
+  VU.assetBase = '../';
   VU.overrides = {
-    tier: q.get('tier') || 'balanced',
-    hdrMode: q.get('hdr') || 'off',
+    upscaleEnabled: q.get('up') !== 'off',
+    upscaleMode: q.get('up') && q.get('up') !== 'off' ? q.get('up') : 'quality',
+    hdrEnabled: !!q.get('hdr') && q.get('hdr') !== 'off',
+    hdrMode: q.get('hdr') && q.get('hdr') !== 'off' ? q.get('hdr') : 'auto',
     compare: q.get('compare') !== '0',
     stats: true,
   };
@@ -101,17 +104,17 @@
 
   // Controls.
   VU.loadSettings().then((s) => {
-    for (const id of ['tier', 'hdrMode']) {
+    for (const id of ['upscaleMode', 'hdrMode']) {
       const el = document.getElementById(id);
       el.value = s[id];
       el.addEventListener('change', () => VU.saveSettings({ [id]: el.value }));
     }
-    for (const id of ['sharpness', 'hdrStrength', 'hdrPeak']) {
+    for (const id of ['sharpness', 'hdrPeak']) {
       const el = document.getElementById(id);
       el.value = s[id];
       el.addEventListener('input', () => VU.saveSettings({ [id]: +el.value }));
     }
-    for (const id of ['compare', 'stats', 'enabled']) {
+    for (const id of ['upscaleEnabled', 'hdrEnabled', 'compare', 'stats']) {
       const el = document.getElementById(id);
       el.checked = s[id];
       el.addEventListener('change', () => VU.saveSettings({ [id]: el.checked }));

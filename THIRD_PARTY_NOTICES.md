@@ -1,5 +1,16 @@
 # Third-party notices
 
+## FSRCNNX (third_party/fsrcnnx/)
+
+Copyright (C) 2017-2021 igv. GNU Lesser General Public License, version 3.0 or any later version.
+Full texts: `third_party/fsrcnnx/COPYING.LESSER` and `third_party/fsrcnnx/COPYING`.
+
+## Anime4K (third_party/anime4k/)
+
+Copyright (c) 2019-2021 bloc97. MIT License, full text in `third_party/anime4k/LICENSE`.
+
+## AMD FidelityFX Super Resolution 1.0
+
 The EASU (upscaling) and RCAS (sharpening) passes in `src/shaders/` follow the algorithms of
 AMD FidelityFX Super Resolution 1.0, distributed under the MIT license:
 

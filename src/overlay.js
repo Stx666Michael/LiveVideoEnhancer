@@ -52,7 +52,9 @@
     }
 
     // Returns { outW, outH, visible } or null when the video can't be covered.
-    update(maxOutput) {
+    // capToSource: never draw more pixels than the video has (upscaling off;
+    // the browser stretches the canvas to fit).
+    update(maxOutput, capToSource) {
       const v = this.video, c = this.canvas;
       const vw = v.videoWidth, vh = v.videoHeight;
       if (!vw || !vh || !v.isConnected) return null;
@@ -99,7 +101,7 @@
       let w = Math.max(1, Math.round(cw * dpr)), h = Math.max(1, Math.round(ch * dpr));
       let [mw, mh] = CAPS[maxOutput] || CAPS[2160];
       if (h > w) [mw, mh] = [mh, mw];
-      const k = Math.min(1, mw / w, mh / h);
+      const k = Math.min(1, mw / w, mh / h, capToSource ? Math.min(vw / w, vh / h) : 1);
       if (k < 1) { w = Math.max(1, Math.round(w * k)); h = Math.max(1, Math.round(h * k)); }
       if (c.width !== w) c.width = w;
       if (c.height !== h) c.height = h;

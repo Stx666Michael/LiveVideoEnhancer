@@ -3,10 +3,23 @@
 // cost, and shows the optional stats HUD.
 (() => {
   const VU = (globalThis.__VU ||= {});
-  const TIER_IDS = { performance: 0, balanced: 1, quality: 2, anime: 3 };
-  const TIER_NAMES = ['Performance', 'Balanced', 'Quality', 'Anime'];
+  // Upscale ladders, best first. Auto steps down by measured cost.
+  const LADDERS = {
+    auto: [
+      { up: 'cnn', net: 'fsrcnnx16', fb: 'easuQ' },
+      { up: 'cnn', net: 'fsrcnnx8', fb: 'easuQ' },
+      { up: 'easu' },
+      { up: 'perf' },
+    ],
+    quality: [{ up: 'cnn', net: 'fsrcnnx16', fb: 'easuQ' }, { up: 'cnn', net: 'fsrcnnx8', fb: 'easuQ' }],
+    anime: [{ up: 'cnn', net: 'a4kM', fb: 'easuA' }, { up: 'easuA' }],
+    fast: [{ up: 'easu' }],
+    performance: [{ up: 'perf' }],
+  };
+  const METHOD_NAMES = { off: 'Off', perf: 'Performance', easu: 'Fast (EASU)', easuQ: 'EASU + cleanup', easuA: 'EASU anime' };
   const TONE_NAMES = ['SDR', 'HDR look', 'HDR'];
-  const AUTO_MAX = 2; // Auto never picks Anime by itself.
+  // Ladder step to start the next video on this page at.
+  VU.lastStep ||= {};
 
   VU.hdrScreen = () => matchMedia('(dynamic-range: high)').matches;
 
@@ -25,9 +38,11 @@
       this.okSince = 0;
       this.lastError = null;
       this.canvasUsed = false;   // canvas already holds a context of some kind
-      this.autoTier = 1;
-      this.ceiling = AUTO_MAX;
-      this.ceilingUntil = 0;
+      this.step = null;          // index into the current ladder
+      this.floor = 0;            // best step allowed right now (no flapping)
+      this.floorUntil = 0;
+      this.sourceHdr = false;    // the video itself is already HDR (PQ/HLG)
+      this.hdrCheckAt = 0;
       this.lastSwitch = 0;
       this.calm = 0;
       this.win = { start: performance.now(), frames: 0, missed: 0 };
@@ -153,17 +168,42 @@
       this.onFail(this.video, reason, err);
     }
 
-    tierFor(s) {
-      return s.tier === 'auto' ? this.autoTier : (TIER_IDS[s.tier] ?? 1);
+    ladder(s) {
+      return LADDERS[s.upscaleMode] || LADDERS.auto;
+    }
+
+    upFor(s) {
+      if (!s.upscaleEnabled) return { up: 'off' };
+      const L = this.ladder(s);
+      if (this.step == null || this.stepMode !== s.upscaleMode) {
+        this.stepMode = s.upscaleMode;
+        this.step = Math.min(VU.lastStep[s.upscaleMode] ?? 0, L.length - 1);
+      }
+      const r = L[Math.min(this.step, L.length - 1)];
+      return r.net === 'a4kM' && s.animeRestore ? { ...r, net: 'a4kMr' } : r;
     }
 
     toneFor(s) {
+      if (!s.hdrEnabled || this.sourceHdr) return 0;
       const hdrOK = this.backend.supportsHdr;
       switch (s.hdrMode) {
         case 'sdr': return 1;
         case 'hdr': return hdrOK ? 2 : 1;
-        case 'auto': return hdrOK && VU.hdrScreen() ? 2 : 1;
-        default: return 0;
+        default: return hdrOK && VU.hdrScreen() ? 2 : 1;
+      }
+    }
+
+    // Already-HDR video (PQ / HLG) is left alone by the HDR stage.
+    checkSourceHdr(now) {
+      if (now - this.hdrCheckAt < 3000 || typeof VideoFrame === 'undefined') return;
+      this.hdrCheckAt = now;
+      try {
+        const vf = new VideoFrame(this.video);
+        const t = vf.colorSpace?.transfer;
+        vf.close();
+        this.sourceHdr = t === 'pq' || t === 'hlg';
+      } catch {
+        // No frame yet, or unreadable: keep the last answer.
       }
     }
 
@@ -171,11 +211,16 @@
       if (!this.alive || !this.backend) return;
       if (this.busy) { this.win.missed++; return; }
       const s = this.getSettings();
-      const g = this.overlay.update(s.maxOutput);
+      const g = this.overlay.update(s.maxOutput, !s.upscaleEnabled);
       if (!g || !g.visible) return;
+      this.checkSourceHdr(performance.now());
+      const up = this.upFor(s);
       const o = {
-        tier: this.tierFor(s), tone: this.toneFor(s),
-        sharp: +s.sharpness, peak: +s.hdrPeak, strength: +s.hdrStrength,
+        up: up.up, net: up.net || null, netFallback: up.fb || 'easuQ',
+        sharp: +s.sharpness, tone: this.toneFor(s),
+        peak: +s.hdrPeak, headroom: +s.displayPeak > 0 ? +s.displayPeak : +s.hdrPeak,
+        reach: +s.hdrReach, shaping: +s.hdrShaping, boost: +s.hdrColorBoost,
+        wide: +s.hdrWideColor, lights: +s.hdrColorLights, strength: +s.hdrStrength,
         compare: !!s.compare, outW: g.outW, outH: g.outH,
       };
       this.busy = true;
@@ -240,26 +285,36 @@
       if (document.hidden || w.frames < 10 || perSec < this.videoFps * 0.5) return;
       const miss = (w.missed + dropped) / Math.max(1, w.frames + w.missed + dropped);
       this.missRatio = miss;
-      if (this.getSettings().tier !== 'auto') return;
+      const s = this.getSettings();
+      const L = this.ladder(s);
+      if (!s.upscaleEnabled || L.length < 2) return;
 
       const budget = 1000 / Math.max(24, Math.min(this.videoFps, 120));
       const gpu = this.backend?.gpuMs;
       const load = gpu != null ? gpu / budget : null;
-      const slow = miss > 0.05 || (load != null && load > 0.5);
-      const roomy = miss < 0.01 && (load == null || load < 0.2);
+      // With GPU timing, decide on GPU load alone: frames lost while the GPU has
+      // time to spare (busy page, throttled tab) can't be fixed by a lighter
+      // upscaler. Without timing, missed frames are the only signal.
+      const slow = load != null ? load > 0.5 : miss > 0.05;
+      const roomy = load != null ? load < 0.2 : miss < 0.01;
       if (slow) {
         this.calm = 0;
-        if (this.autoTier > 0 && now - this.lastSwitch > 3000) {
-          this.ceiling = this.autoTier - 1;
-          this.ceilingUntil = now + 60000;
-          this.autoTier--;
+        if (this.step < L.length - 1 && now - this.lastSwitch > 3000) {
+          this.step++;
+          this.floor = this.step;
+          this.floorUntil = now + 60000;
           this.lastSwitch = now;
+          VU.lastStep[s.upscaleMode] = this.step;
         }
       } else if (roomy) {
         if (++this.calm >= 5) {
           this.calm = 0;
-          const cap = now < this.ceilingUntil ? this.ceiling : AUTO_MAX;
-          if (this.autoTier < cap) { this.autoTier++; this.lastSwitch = now; }
+          const best = now < this.floorUntil ? this.floor : 0;
+          if (this.step > best) {
+            this.step--;
+            this.lastSwitch = now;
+            VU.lastStep[s.upscaleMode] = this.step;
+          }
         }
       } else {
         this.calm = 0;
@@ -275,12 +330,32 @@
       if (!o) return;
       const b = this.backend;
       const lines = [
-        `${b.name}${b.f16 ? ' · fp16' : ''} · ${TIER_NAMES[o.tier]}${s.tier === 'auto' ? ' (auto)' : ''}`,
+        `${b.name}${b.f16 ? ' · fp16' : ''} · Upscale: ${this.upLabel()}${s.upscaleEnabled && s.upscaleMode === 'auto' ? ' (auto)' : ''}`,
         `${this.video.videoWidth}×${this.video.videoHeight} → ${o.outW}×${o.outH}`,
-        `${TONE_NAMES[o.tone]}${o.tone === 2 ? ` · peak ${o.peak}×` : ''}${VU.hdrScreen() ? ' · HDR screen' : ''}`,
+        `${this.toneLabel()}${VU.hdrScreen() ? ' · HDR screen' : ''}`,
         `${b.gpuMs != null ? `GPU ${b.gpuMs.toFixed(2)} ms · ` : ''}${this.videoFps.toFixed(0)} fps · missed ${(this.missRatio * 100).toFixed(1)}%`,
       ];
       this.overlay.setHud(lines.join('\n'));
+    }
+
+    upLabel() {
+      const u = this.backend?.used;
+      if (!u || !u.method) return '—';
+      if (u.method === 'cnn') return VU.NETS[u.net]?.label || u.net;
+      const s = this.getSettings();
+      const want = this.ladder(s)[this.step ?? 0];
+      const wantsNet = s.upscaleEnabled && want?.up === 'cnn' && u.scale >= 1.3;
+      if (wantsNet && this.backend?.name !== 'WebGPU') return `${METHOD_NAMES[u.method]} (networks need WebGPU)`;
+      return METHOD_NAMES[u.method] + (wantsNet ? ' (network loading)' : '');
+    }
+
+    toneLabel() {
+      const s = this.getSettings();
+      if (s.hdrEnabled && this.sourceHdr) return 'HDR off: video is already HDR';
+      const o = this.info;
+      if (!o) return '—';
+      const hr = +s.displayPeak > 0 ? ` · display ${(+s.displayPeak).toFixed(1)}×` : '';
+      return TONE_NAMES[o.tone] + (o.tone === 2 ? ` · peak ${o.peak}×${hr}` : '');
     }
 
     refresh() {
@@ -292,8 +367,8 @@
       return {
         state: this.state, error: this.lastError, attempt: this.attempt,
         backend: this.backend?.name, fp16: !!this.backend?.f16,
-        tier: o ? TIER_NAMES[o.tier] : null,
-        tone: o ? TONE_NAMES[o.tone] : null,
+        tier: o ? this.upLabel() : null,
+        tone: o ? this.toneLabel() : null,
         src: `${this.video.videoWidth}×${this.video.videoHeight}`,
         out: o ? `${o.outW}×${o.outH}` : null,
         gpuMs: this.backend?.gpuMs ?? null,

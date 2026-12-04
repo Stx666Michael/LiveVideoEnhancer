@@ -33,3 +33,10 @@ footer { color: var(--muted); font-size: 11px; border-top: 1px solid var(--line)
 .switch span::after { content: ""; position: absolute; width: 16px; height: 16px; left: 2px; top: 2px; background: #fff; border-radius: 50%; transition: .15s; }
 .switch input:checked + span { background: var(--accent); }
 .switch input:checked + span::after { transform: translateX(16px); }
+.head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px; }
+h2 { font-size: 13px; margin: 0; font-weight: 650; }
+.switch.small { width: 30px; height: 17px; }
+.switch.small span::after { width: 13px; height: 13px; }
+.switch.small input:checked + span::after { transform: translateX(13px); }
+.off { opacity: .45; pointer-events: none; }
+button { font: inherit; padding: 3px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer; }

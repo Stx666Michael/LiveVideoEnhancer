@@ -3,10 +3,12 @@
 // Passes (full-screen triangle each):
 //   pre   : video (external texture) -> rgba16f at source size, rgb + luma in alpha.
 //           Quality/Anime add an edge-preserving cleanup + deband.
-//   lum   : pre -> 1/8-size log-luminance (base layer for local tone mapping).
-//   up    : pre -> rgba16f at output size. Edge-adaptive upscale (FSR 1 EASU-style).
-//   final : RCAS-style sharpening (or Catmull-Rom for Performance) + tone/HDR,
-//           written to the canvas.
+//   up    : pre (or a network's 2x output) -> rgba16f at output size.
+//           Edge-adaptive upscale (FSR 1 EASU-style).
+//   final : RCAS-style sharpening (or Catmull-Rom for Performance), deband,
+//           then SDR->HDR (src/shaders/hdr.js) or the HDR look, to the canvas.
+// Networks (FSRCNNX, Anime4K) run in src/gpu/cnn.js; HDR analysis passes are
+// in src/shaders/hdr.js.
 //
 // The EASU / RCAS math follows AMD FidelityFX Super Resolution 1.0 (MIT license,
 // Copyright (c) 2021 Advanced Micro Devices, Inc.). This is an independent port.
@@ -21,11 +23,14 @@ const TIER: u32 = ${o.tier | 0}u;
 const HDR_OUT: bool = ${o.hdrOut ? 'true' : 'false'};
 const LUMW = vec3f(0.2126, 0.7152, 0.0722);
 
+// 96 bytes; packed in src/gpu/webgpu.js (packParams).
 struct Params {
   srcSize: vec2f, outSize: vec2f,
   sharp: f32, toneMode: f32, peak: f32, strength: f32,
-  compare: f32, frame: f32, scaleUp: f32, pad0: f32,
-  lumSize: vec2f, pad1: vec2f,
+  compare: f32, frame: f32, deband: f32, headroom: f32,
+  lumSize: vec2f, mainSize: vec2f,
+  reach: f32, shaping: f32, boost: f32, wide: f32,
+  lights: f32, pad0: f32, pad1: f32, pad2: f32,   // pad0: test flag (plain map sampling)
 };
 
 struct VOut { @builtin(position) pos: vec4f };
@@ -94,26 +99,6 @@ fn ld(p: vec2i) -> vec3f {
 }
 `;
 
-  const lum = (o) => header(o) + `
-@group(0) @binding(0) var samp: sampler;
-@group(0) @binding(1) var pre: texture_2d<f32>;
-@group(0) @binding(2) var<uniform> P: Params;
-
-@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-  // Average log-luminance of an 8x8 source block using 16 bilinear taps.
-  let center = floor(pos.xy) * 8.0 + 4.0;
-  var acc = 0.0;
-  for (var y = 0; y < 4; y++) {
-    for (var x = 0; x < 4; x++) {
-      let o = vec2f(f32(x) * 2.0 - 3.0, f32(y) * 2.0 - 3.0);
-      let a = textureSampleLevel(pre, samp, (center + o) / P.srcSize, 0.0).a;
-      acc += log2(pow(max(a, 1e-6), 2.2) + 1e-4);
-    }
-  }
-  return vec4f(acc / 16.0, 0.0, 0.0, 1.0);
-}
-`;
-
   const up = (o) => header(o) + `
 @group(0) @binding(0) var samp: sampler;
 @group(0) @binding(1) var pre: texture_2d<f32>;
@@ -150,7 +135,35 @@ fn easuW(off: hv2, dir: hv2, len2: hv2, lob: hf, clp: hf) -> hf {
   return wB * wA;
 }
 
+// Tier 4: Catmull-Rom (9 bilinear taps). Used after a network's 2x on
+// natural video, where it resamples more faithfully than EASU.
+fn catmullUp(uv: vec2f) -> vec4f {
+  let sz = P.srcSize;
+  let sp = uv * sz;
+  let t1 = floor(sp - 0.5) + 0.5;
+  let f = sp - t1;
+  let w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+  let w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+  let w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+  let w3 = f * f * (-0.5 + 0.5 * f);
+  let w12 = w1 + w2;
+  let t0 = (t1 - 1.0) / sz;
+  let t3 = (t1 + 2.0) / sz;
+  let t12 = (t1 + w2 / w12) / sz;
+  var r = textureSampleLevel(pre, samp, vec2f(t0.x, t0.y), 0.0) * (w0.x * w0.y);
+  r += textureSampleLevel(pre, samp, vec2f(t12.x, t0.y), 0.0) * (w12.x * w0.y);
+  r += textureSampleLevel(pre, samp, vec2f(t3.x, t0.y), 0.0) * (w3.x * w0.y);
+  r += textureSampleLevel(pre, samp, vec2f(t0.x, t12.y), 0.0) * (w0.x * w12.y);
+  r += textureSampleLevel(pre, samp, t12, 0.0) * (w12.x * w12.y);
+  r += textureSampleLevel(pre, samp, vec2f(t3.x, t12.y), 0.0) * (w3.x * w12.y);
+  r += textureSampleLevel(pre, samp, vec2f(t0.x, t3.y), 0.0) * (w0.x * w3.y);
+  r += textureSampleLevel(pre, samp, vec2f(t12.x, t3.y), 0.0) * (w12.x * w3.y);
+  r += textureSampleLevel(pre, samp, t3, 0.0) * (w3.x * w3.y);
+  return clamp(r, vec4f(0.0), vec4f(1.0));
+}
+
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  if (TIER == 4u) { return catmullUp(pos.xy / P.outSize); }
   let pp0 = pos.xy * (P.srcSize / P.outSize) - vec2f(0.5);
   let fp = floor(pp0);
   let i = vec2i(fp);
@@ -232,16 +245,32 @@ fn easuW(off: hv2, dir: hv2, len2: hv2, lob: hf, clp: hf) -> hf {
 @group(0) @binding(0) var samp: sampler;
 @group(0) @binding(1) var mainT: texture_2d<f32>;
 @group(0) @binding(2) var preT: texture_2d<f32>;
-@group(0) @binding(3) var lumT: texture_2d<f32>;
-@group(0) @binding(4) var<uniform> P: Params;
+@group(0) @binding(3) var ana1: texture_2d<f32>;
+@group(0) @binding(4) var ana2: texture_2d<f32>;
+@group(0) @binding(5) var ana3: texture_2d<f32>;
+@group(0) @binding(6) var ana4: texture_2d<f32>;
+@group(0) @binding(7) var sceneT: texture_2d<f32>;
+@group(0) @binding(8) var<uniform> P: Params;
 
 // Linear BT.709 -> linear Display P3.
 const P3M = mat3x3f(vec3f(0.8225, 0.0332, 0.0171),
                     vec3f(0.1774, 0.9669, 0.0724),
                     vec3f(0.0, 0.0, 0.9108));
 
-fn S(uv: vec2f) -> vec3f { return textureSampleLevel(mainT, samp, uv, 0.0).rgb; }
+fn maxc(c: vec3f) -> f32 { return max(c.r, max(c.g, c.b)); }
+fn tapM(uv: vec2f) -> vec3f { return textureSampleLevel(mainT, samp, uv, 0.0).rgb; }
 fn SP(uv: vec2f) -> vec3f { return textureSampleLevel(preT, samp, uv, 0.0).rgb; }
+
+// The main image at this output position. A network's 2x output drawn smaller
+// than 2x gets a 4-tap box (about one output pixel) instead of point-ish
+// bilinear, so it doesn't alias.
+fn S(uv: vec2f) -> vec3f {
+  if (P.mainSize.x > P.outSize.x * 1.05) {
+    let q = 0.25 / P.outSize;
+    return 0.25 * (tapM(uv - q) + tapM(uv + q) + tapM(uv + vec2f(q.x, -q.y)) + tapM(uv + vec2f(-q.x, q.y)));
+  }
+  return tapM(uv);
+}
 
 // 9-tap Catmull-Rom using bilinear taps.
 fn catmull(uv: vec2f) -> vec3f {
@@ -275,10 +304,11 @@ fn perf(uv: vec2f) -> vec3f {
   return clamp(cr + (cr - bil) * (P.sharp * 0.8), vec3f(0.0), vec3f(1.0));
 }
 
-// Robust contrast-adaptive sharpening (FSR 1 RCAS-style).
+// Robust contrast-adaptive sharpening (FSR 1 RCAS-style). Sharpness 0 = identity.
 fn rcas(uv: vec2f) -> vec3f {
-  let px = 1.0 / P.outSize;
   let e = S(uv);
+  if (P.sharp <= 0.0) { return e; }
+  let px = 1.0 / P.outSize;
   let b = S(uv + vec2f(0.0, -px.y));
   let d = S(uv + vec2f(-px.x, 0.0));
   let f = S(uv + vec2f(px.x, 0.0));
@@ -301,7 +331,6 @@ fn rcas(uv: vec2f) -> vec3f {
 
   var o = (lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0);
   if (TIER == 3u) {
-    // Darken/thin line art: pixels at the dark side of a strong edge.
     let line = smoothstep(0.12, 0.35, rng) * (1.0 - smoothstep(0.0, 0.5 * rng, eL - mnL));
     o *= 1.0 - 0.18 * line * P.sharp;
   }
@@ -318,23 +347,45 @@ fn toGam(c: vec3f) -> vec3f {
                           a * 12.92, a <= vec3f(0.0031308));
 }
 
-// Smooth 3x3 tent over the 1/8-res log-luminance = local "base" level.
+// Interleaved gradient noise: well-spread per-pixel noise, cycled per frame.
+fn ign(p: vec2f) -> f32 {
+  let q = p + 5.588238 * (P.frame % 64.0);
+  return fract(52.9829189 * fract(dot(q, vec2f(0.06711056, 0.00583715))));
+}
+
+// Deband: where 4 samples at a random 4-16 source-pixel offset are all within
+// a few 8-bit steps (a smooth gradient), use their average. Real detail fails
+// the test and is kept.
+fn deband(c: vec3f, uv: vec2f, pos: vec2f) -> vec3f {
+  let ang = ign(pos) * 6.2831853;
+  let r = 4.0 + 12.0 * ign(pos.yx + 17.0);
+  let d = vec2f(cos(ang), sin(ang)) * r;
+  let q = vec2f(-d.y, d.x);
+  let t0 = S(uv + d / P.srcSize);
+  let t1 = S(uv - d / P.srcSize);
+  let t2 = S(uv + q / P.srcSize);
+  let t3 = S(uv - q / P.srcSize);
+  let dv = max(max(maxc(abs(t0 - c)), maxc(abs(t1 - c))), max(maxc(abs(t2 - c)), maxc(abs(t3 - c))));
+  let flat = 1.0 - smoothstep(1.5 / 255.0, 3.5 / 255.0, dv);
+  return mix(c, (t0 + t1 + t2 + t3) * 0.25, flat);
+}
+
+// HDR look (any screen): local tone mapping on the analysis pyramid's
+// log-luminance (ana2), then vibrance.
 fn lumBase(uv: vec2f) -> f32 {
   let t = 1.0 / P.lumSize;
-  var s = textureSampleLevel(lumT, samp, uv, 0.0).r * 4.0;
-  s += (textureSampleLevel(lumT, samp, uv + vec2f(t.x, 0.0), 0.0).r +
-        textureSampleLevel(lumT, samp, uv - vec2f(t.x, 0.0), 0.0).r +
-        textureSampleLevel(lumT, samp, uv + vec2f(0.0, t.y), 0.0).r +
-        textureSampleLevel(lumT, samp, uv - vec2f(0.0, t.y), 0.0).r) * 2.0;
-  s += textureSampleLevel(lumT, samp, uv + t, 0.0).r +
-       textureSampleLevel(lumT, samp, uv - t, 0.0).r +
-       textureSampleLevel(lumT, samp, uv + vec2f(t.x, -t.y), 0.0).r +
-       textureSampleLevel(lumT, samp, uv + vec2f(-t.x, t.y), 0.0).r;
+  var s = textureSampleLevel(ana2, samp, uv, 0.0).a * 4.0;
+  s += (textureSampleLevel(ana2, samp, uv + vec2f(t.x, 0.0), 0.0).a +
+        textureSampleLevel(ana2, samp, uv - vec2f(t.x, 0.0), 0.0).a +
+        textureSampleLevel(ana2, samp, uv + vec2f(0.0, t.y), 0.0).a +
+        textureSampleLevel(ana2, samp, uv - vec2f(0.0, t.y), 0.0).a) * 2.0;
+  s += textureSampleLevel(ana2, samp, uv + t, 0.0).a +
+       textureSampleLevel(ana2, samp, uv - t, 0.0).a +
+       textureSampleLevel(ana2, samp, uv + vec2f(t.x, -t.y), 0.0).a +
+       textureSampleLevel(ana2, samp, uv + vec2f(-t.x, t.y), 0.0).a;
   return s / 16.0;
 }
 
-// Local tone mapping: compress the base layer toward mid-grey (lifts shadows,
-// tames highlights), boost local detail, then vibrance.
 fn localTone(lin: vec3f, uv: vec2f, k: f32) -> vec3f {
   if (k <= 0.0) { return lin; }
   let Y = max(dot(lin, LUMW), 1e-4);
@@ -343,37 +394,25 @@ fn localTone(lin: vec3f, uv: vec2f, k: f32) -> vec3f {
   let detail = clamp(lY - base, -4.0, 4.0);
   let nl = mix(base, -2.47, 0.3 * k) + detail * (1.0 + 0.7 * k);
   var o = lin * clamp(exp2(nl - lY), 0.25, 4.0);
-  let mx = max(o.r, max(o.g, o.b));
+  let mx = maxc(o);
   let mn = min(o.r, min(o.g, o.b));
   let sat = (mx - mn) / max(mx, 1e-4);
   let Y2 = dot(o, LUMW);
   return max(mix(vec3f(Y2), o, 1.0 + 0.45 * k * (1.0 - sat)), vec3f(0.0));
 }
 
-// Soft roll-off above 0.8 so the SDR look never hard-clips.
 fn shoulder(lin: vec3f) -> vec3f {
-  let mx = max(lin.r, max(lin.g, lin.b));
+  let mx = maxc(lin);
   if (mx <= 0.8) { return lin; }
   let m2 = 0.8 + 0.2 * (1.0 - exp(-(mx - 0.8) / 0.2));
   return lin * (m2 / mx);
 }
-
-// Inverse tone mapping: mid-tones stay at SDR level, only the top of the range
-// expands toward 'peak' (x SDR white). Hue-preserving (scales by luminance).
-fn expand(lin: vec3f, peak: f32) -> vec3f {
-  let Y = dot(lin, LUMW);
-  let k = 0.5;
-  if (Y <= k || peak <= 1.0) { return lin; }
-  let t = min((Y - k) / (1.0 - k), 1.5);
-  let Y2 = k + (1.0 - k) * t + (peak - 1.0) * t * t * t;
-  return lin * (Y2 / Y);
-}
-
+${VU.HDR.finalFns}
 fn outSDR(g: vec3f, pos: vec2f) -> vec4f {
-  return vec4f(clamp(g + (hash12(pos) - 0.5) / 255.0, vec3f(0.0), vec3f(1.0)), 1.0);
+  return vec4f(clamp(g + (ign(pos) - 0.5) / 255.0, vec3f(0.0), vec3f(1.0)), 1.0);
 }
 
-// Pass-through path (compare side, tone off): just encode for the target.
+// Untouched picture (compare side, HDR off): encoded for the target.
 fn plain(g: vec3f, pos: vec2f) -> vec4f {
   if (HDR_OUT) { return vec4f(toGam(P3M * toLin(g)), 1.0); }
   return outSDR(g, pos);
@@ -390,19 +429,17 @@ fn plain(g: vec3f, pos: vec2f) -> vec4f {
 
   let mode = u32(P.toneMode + 0.5);
   if (mode == 0u) { return plain(g, pos.xy); }
-  var lin = toLin(g);
+  if (P.deband > 0.5) { g = deband(g, uv, pos.xy); }
   if (mode == 1u) {
-    lin = shoulder(localTone(lin, uv, P.strength));
-  } else {
-    lin = expand(localTone(lin, uv, P.strength * 0.5), P.peak);
+    return outSDR(toGam(shoulder(localTone(toLin(g), uv, P.strength))), pos.xy);
   }
-  if (HDR_OUT) {
-    // Slight gamut expansion into P3 (strength-scaled), extended-range sRGB encoding.
-    return vec4f(toGam(mix(P3M * lin, lin, 0.2 * P.strength)), 1.0);
-  }
-  return outSDR(toGam(lin), pos.xy);
+  // A touch of dither before expansion so stretched gradients stay smooth.
+  let gd = clamp(g + (ign(pos.xy + 31.0) - 0.5) / 255.0, vec3f(0.0), vec3f(1.0));
+  let hdr = hdrExpand(gd, uv);
+  if (HDR_OUT) { return vec4f(toGam(hdr), 1.0); }
+  return outSDR(toGam(min(hdr, vec3f(1.0))), pos.xy);
 }
 `;
 
-  VU.WGSL = { pre, lum, up, final };
+  VU.WGSL = { pre, up, final };
 })();

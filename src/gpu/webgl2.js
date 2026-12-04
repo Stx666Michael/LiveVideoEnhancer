@@ -119,8 +119,9 @@
     render(video, o) {
       const gl = this.gl;
       if (this.lost || gl.isContextLost()) throw new Error('WebGL context lost');
-      const sw = video.videoWidth, sh = video.videoHeight;
-      if (!sw || !sh || video.readyState < 2) return;
+      const sw = video.videoWidth ?? video.displayWidth;
+      const sh = video.videoHeight ?? video.displayHeight;
+      if (!sw || !sh || (video.readyState !== undefined && video.readyState < 2)) return;
 
       // Upload the current video frame (throws SecurityError if cross-origin).
       gl.activeTexture(gl.TEXTURE0);
@@ -135,8 +136,13 @@
       }
 
       const tone = o.tone === 2 ? 1 : o.tone; // no extended-range canvas in WebGL
+      // No networks here: they fall back to the matching EASU flavour.
+      const method = o.up === 'cnn' ? o.netFallback : o.up;
+      const tier = { off: 1, perf: 0, easu: 1, easuQ: 2, easuA: 3 }[method] ?? 1;
+      const sharp = method === 'off' ? 0 : o.sharp;
       const scaleUp = o.outW > sw || o.outH > sh;
-      const useUp = o.tier > 0 && scaleUp;
+      const useUp = method !== 'off' && tier > 0 && scaleUp;
+      this.used = { method, net: null, scale: Math.max(o.outW / sw, o.outH / sh) };
       const lw = Math.ceil(sw / 8), lh = Math.ceil(sh / 8);
       const pre = this.target('pre', sw, sh);
       const lum = this.target('lum', lw, lh);
@@ -144,7 +150,7 @@
 
       const u = this.u;
       u[0] = sw; u[1] = sh; u[2] = o.outW; u[3] = o.outH;
-      u[4] = o.sharp; u[5] = tone; u[6] = o.peak; u[7] = o.strength;
+      u[4] = sharp; u[5] = tone; u[6] = o.peak; u[7] = o.strength;
       u[8] = o.compare ? 1 : 0; u[9] = 0; u[10] = scaleUp ? 1 : 0; u[11] = 0;
       u[12] = lw; u[13] = lh; u[14] = 0; u[15] = 0;
 
@@ -153,13 +159,13 @@
       gl.disable(gl.DEPTH_TEST);
 
       // Uniforms carry the *output* size for every pass; pre/lum use SRC only.
-      this.draw(this.program('pre', o.tier), pre.fbo, sw, sh, [this.videoTex]);
-      if (tone > 0) this.draw(this.program('lum', o.tier), lum.fbo, lw, lh, [pre.tex]);
-      if (useUp) this.draw(this.program('up', o.tier), up.fbo, o.outW, o.outH, [pre.tex]);
+      this.draw(this.program('pre', tier), pre.fbo, sw, sh, [this.videoTex]);
+      if (tone > 0) this.draw(this.program('lum', tier), lum.fbo, lw, lh, [pre.tex]);
+      if (useUp) this.draw(this.program('up', tier), up.fbo, o.outW, o.outH, [pre.tex]);
       if (this.canvas.width !== o.outW || this.canvas.height !== o.outH) {
         this.canvas.width = o.outW; this.canvas.height = o.outH;
       }
-      this.draw(this.program('final', o.tier), null, o.outW, o.outH, [useUp ? up.tex : pre.tex, pre.tex, lum.tex]);
+      this.draw(this.program('final', tier), null, o.outW, o.outH, [useUp ? up.tex : pre.tex, pre.tex, lum.tex]);
     }
 
     destroy() {

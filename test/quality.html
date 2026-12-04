@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Upscale quality comparison</title>
+  <style>
+    body { margin: 16px; background: #111; color: #ddd; font: 13px system-ui, sans-serif; }
+    table { border-collapse: collapse; margin: 8px 0 20px; }
+    th, td { padding: 3px 10px; border-bottom: 1px solid #333; text-align: right; font-variant-numeric: tabular-nums; }
+    th:first-child, td:first-child { text-align: left; }
+    td.best { color: #7f7; font-weight: 600; }
+    #crops canvas { image-rendering: pixelated; width: 300px; height: 150px; margin: 2px; }
+    #crops div { display: inline-block; font-size: 11px; text-align: center; }
+  </style>
+</head>
+<body>
+  <h1 style="font-size:16px">Upscale quality: PSNR / SSIM (luma) against the original</h1>
+  <p>Each scene is drawn at 1920×1080, downsized, then upscaled back with each method on the real pipeline
+    (sharpening off for a fair comparison). Higher is better.</p>
+  <div id="out">Running…</div>
+  <div id="crops"></div>
+  <script src="../src/settings.js"></script>
+  <script>window.__VU.assetBase = '../';</script>
+  <script src="../src/shaders/hdr.js"></script>
+  <script src="../src/shaders/wgsl.js"></script>
+  <script src="../src/gpu/cnn.js"></script>
+  <script src="../src/gpu/webgpu.js"></script>
+  <script src="quality.js"></script>
+</body>
+</html>

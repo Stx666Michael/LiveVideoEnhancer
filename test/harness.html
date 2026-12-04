@@ -14,27 +14,29 @@
 </head>
 <body>
   <div id="bar">
-    <label>Tier <select id="tier">
+    <label><input type="checkbox" id="upscaleEnabled"> Upscale</label>
+    <label><select id="upscaleMode">
       <option value="auto">Auto</option><option value="performance">Performance</option>
-      <option value="balanced">Balanced</option><option value="quality">Quality</option><option value="anime">Anime</option>
+      <option value="fast">Fast</option><option value="quality">Quality</option><option value="anime">Anime</option>
     </select></label>
     <label>Sharp <input id="sharpness" type="range" min="0" max="1" step="0.05"></label>
-    <label>HDR <select id="hdrMode">
-      <option value="off">Off</option><option value="auto">Auto</option><option value="hdr">HDR</option><option value="sdr">HDR look</option>
+    <label><input type="checkbox" id="hdrEnabled"> HDR</label>
+    <label><select id="hdrMode">
+      <option value="auto">Auto</option><option value="hdr">HDR output</option><option value="sdr">HDR look</option>
     </select></label>
-    <label>Strength <input id="hdrStrength" type="range" min="0" max="1" step="0.05"></label>
-    <label>Peak <input id="hdrPeak" type="range" min="1.5" max="5" step="0.1"></label>
+    <label>Peak <input id="hdrPeak" type="range" min="1.5" max="12" step="0.5"></label>
     <label><input type="checkbox" id="compare"> Compare</label>
     <label><input type="checkbox" id="stats"> Stats</label>
-    <label><input type="checkbox" id="enabled"> Enabled</label>
   </div>
   <div id="player"><video id="v" muted playsinline autoplay loop></video></div>
   <div id="st"></div>
 
   <script src="../src/settings.js"></script>
   <script src="harness.js"></script>
+  <script src="../src/shaders/hdr.js"></script>
   <script src="../src/shaders/wgsl.js"></script>
   <script src="../src/shaders/glsl.js"></script>
+  <script src="../src/gpu/cnn.js"></script>
   <script src="../src/gpu/webgpu.js"></script>
   <script src="../src/gpu/webgl2.js"></script>
   <script src="../src/overlay.js"></script>
