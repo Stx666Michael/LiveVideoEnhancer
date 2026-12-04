@@ -22,6 +22,7 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; }
 .hint:empty { display: none; }
 .status { background: var(--card); border-radius: 8px; padding: 7px 9px; margin-bottom: 8px; font-size: 12px; }
 .status b { font-weight: 600; }
+.status .err { margin-top: 4px; color: var(--muted); font: 11px ui-monospace, Menlo, monospace; word-break: break-word; }
 .status.ok { border-left: 3px solid #2fb36b; }
 .status.warn { border-left: 3px solid #e3a21a; }
 .hidden { display: none !important; }

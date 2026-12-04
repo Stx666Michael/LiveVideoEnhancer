@@ -10,7 +10,10 @@
   let enh = null;
   let state = 'none';
   let timer = 0;
-  const bad = new WeakMap(); // video -> 'drm' | 'cross-origin' | 'unsupported'
+  // video -> { reason: 'drm' | 'cross-origin' | 'failed', src, until, error }
+  // Tied to the video's current source: sites like YouTube and bilibili reuse
+  // one <video> element for ads and every following video.
+  const bad = new WeakMap();
 
   // For iframes (embedded players) the per-site switch follows the top page.
   const host = (() => {
@@ -23,12 +26,42 @@
 
   const enabledHere = () => settings.enabled && !(settings.disabledSites || []).includes(host);
 
+  const streamIds = new WeakMap();
+  let streamSeq = 0;
+  function srcKey(v) {
+    if (v.srcObject) {
+      if (!streamIds.has(v.srcObject)) streamIds.set(v.srcObject, ++streamSeq);
+      return `stream:${streamIds.get(v.srcObject)}`;
+    }
+    return v.currentSrc || v.src || '';
+  }
+
+  function markBad(v, reason, error, ms = Infinity) {
+    bad.set(v, { reason, src: srcKey(v), until: performance.now() + ms, error });
+  }
+
+  function badReason(v) {
+    if (v.mediaKeys) return 'drm';
+    const b = bad.get(v);
+    if (!b) return null;
+    if (b.src !== srcKey(v) || performance.now() > b.until) { bad.delete(v); return null; }
+    return b.reason;
+  }
+
   function eligible(v) {
-    if (bad.has(v)) return false;
-    if (v.mediaKeys) { bad.set(v, 'drm'); return false; }
+    if (badReason(v)) return false;
     if (v.readyState < 2 || !v.videoWidth) return false;
     const r = v.getBoundingClientRect();
     return r.width >= 320 && r.height >= 160;
+  }
+
+  // The current video keeps its enhancer through brief interruptions (ads,
+  // quality switches, next video loading) instead of being torn down and
+  // rebuilt: rebuilding repeatedly is what gets a page's GPU access blocked.
+  function keep(v) {
+    if (!v.isConnected || badReason(v)) return false;
+    const r = v.getBoundingClientRect();
+    return r.width >= 160 && r.height >= 90;
   }
 
   function pick() {
@@ -47,31 +80,37 @@
       const score = r.width * r.height * (v.paused ? 0.5 : 1);
       if (score > bestScore) { best = v; bestScore = score; }
     }
+    if (enh && best !== enh.video && keep(enh.video)) {
+      // Only switch to another video if it is clearly the main one now.
+      const r = enh.video.getBoundingClientRect();
+      const cur = r.width * r.height * (enh.video.paused ? 0.5 : 1);
+      if (!best || bestScore < cur * 2) best = enh.video;
+    }
     if (best !== enh?.video) {
       stop();
       if (best) start(best);
     }
-    if (enh) state = 'active';
-    else if ([...vids].some((v) => bad.get(v) === 'drm')) state = 'drm';
-    else if ([...vids].some((v) => bad.has(v))) state = 'unsupported';
-    else state = vids.length ? 'idle' : 'none';
+    if (enh) {
+      state = enh.state;
+      return;
+    }
+    state = vids.length ? 'idle' : 'none';
+    for (const v of vids) {
+      const reason = badReason(v);
+      if (reason === 'drm') { state = 'drm'; break; }
+      if (reason) state = reason;
+    }
   }
 
   const schedule = (ms = 250) => { if (!timer) timer = setTimeout(pick, ms); };
 
   function start(v) {
-    const e = new VU.Enhancer(v, () => settings, (video, reason) => {
-      bad.set(video, reason);
+    enh = new VU.Enhancer(v, () => settings, (video, reason, err) => {
+      markBad(video, reason, err?.message);
       if (enh?.video === video) stop();
       schedule(0);
     });
-    enh = e;
-    e.init().catch((err) => {
-      console.warn('[VU] could not start:', err);
-      bad.set(v, 'unsupported');
-      if (enh === e) stop();
-      schedule(0);
-    });
+    enh.init();
   }
 
   function stop() {
@@ -80,15 +119,29 @@
   }
 
   function status() {
-    return { state, host, ...(enh && state === 'active' ? enh.status() : {}) };
+    if (enh) {
+      const s = enh.status();
+      return { ...s, host, state: s.state };
+    }
+    let error = null;
+    for (const v of document.querySelectorAll('video')) error ||= bad.get(v)?.error || null;
+    return { state, host, error };
   }
   VU.status = status;
+  VU.debug = { enhancer: () => enh };
 
-  for (const t of ['play', 'playing', 'pause', 'loadeddata', 'resize', 'emptied']) {
+  for (const t of ['play', 'playing', 'pause', 'loadeddata', 'resize']) {
     document.addEventListener(t, () => schedule(), true);
   }
+  // New source in the same element: forget failures from the previous source.
+  for (const t of ['loadstart', 'emptied']) {
+    document.addEventListener(t, (e) => {
+      if (e.target instanceof HTMLVideoElement && bad.get(e.target)?.reason !== 'drm') bad.delete(e.target);
+      schedule();
+    }, true);
+  }
   document.addEventListener('encrypted', (e) => {
-    if (e.target instanceof HTMLVideoElement) { bad.set(e.target, 'drm'); schedule(0); }
+    if (e.target instanceof HTMLVideoElement) { markBad(e.target, 'drm'); schedule(0); }
   }, true);
   document.addEventListener('fullscreenchange', () => { schedule(100); enh?.draw(); });
   window.addEventListener('resize', () => { schedule(); enh?.draw(); });
@@ -98,8 +151,10 @@
   if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
     chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       if (msg?.type !== 'vu-status') return;
-      const s = status();
-      if (s.state !== 'none' && s.state !== 'idle') { reply(s); return; }
+      if (enh || state === 'disabled' || state === 'drm' || state === 'cross-origin' || state === 'failed') {
+        reply(status());
+        return;
+      }
       // Let a frame that actually has a video answer first.
       if (window === window.top) { setTimeout(() => reply(status()), 150); return true; }
     });

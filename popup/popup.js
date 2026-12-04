@@ -80,10 +80,26 @@
       idle: () => 'Video found. It starts once it plays and is at least 320 px wide.',
       disabled: () => 'Turned off for this site.',
       drm: () => { el.classList.add('warn'); return '<b>DRM-protected video.</b> The browser does not let extensions read its frames, so it can’t be upscaled.'; },
-      unsupported: () => { el.classList.add('warn'); return '<b>Can’t process this video</b> (cross-origin or GPU error).'; },
+      recovering: () => {
+        el.classList.add('warn');
+        return `<b>Waiting for the GPU</b> (attempt ${st.attempt || 1}). Retrying automatically; the normal picture shows meanwhile.`;
+      },
+      'cross-origin': () => {
+        el.classList.add('warn');
+        return '<b>This video comes from another site</b> that doesn’t allow reading its frames (often an ad). Upscaling resumes with the next video.';
+      },
+      failed: () => { el.classList.add('warn'); return '<b>Couldn’t process this video.</b>'; },
     }[st.state];
-    el.innerHTML = msg ? msg() : st.state;
+    el.innerHTML = msg ? msg() : escapeHtml(st.state);
+    if (st.error && st.state !== 'active') {
+      const d = document.createElement('div');
+      d.className = 'err';
+      d.textContent = st.error;
+      el.append(d);
+    }
   }
+
+  const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
   async function main() {
     s = await VU.loadSettings();

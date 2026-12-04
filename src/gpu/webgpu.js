@@ -5,24 +5,70 @@
 (() => {
   const VU = (globalThis.__VU ||= {});
 
+  // One GPU device per page, shared by every overlay and reused across video
+  // changes. Chrome stops handing out new GPU contexts to a page that keeps
+  // creating and discarding them, so we never create one per video.
+  let shared = null;   // Promise of the current shared device record
+  let current = null;  // The resolved record, for the lost handler
+
+  async function createShared() {
+    if (!navigator.gpu) throw new Error('WebGPU not available');
+    const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+    if (!adapter) throw new Error('No WebGPU adapter (Chrome may be blocking GPU access for this page)');
+    const requiredFeatures = ['shader-f16', 'timestamp-query'].filter((f) => adapter.features.has(f));
+    const device = await adapter.requestDevice({ requiredFeatures });
+    const s = { device, lost: false, listeners: new Set(), pipes: new Map() };
+    device.lost.then((info) => {
+      s.lost = true;
+      if (current === s) { shared = null; current = null; }
+      if (info.reason !== 'destroyed') console.warn('[VU] WebGPU device lost:', info.message);
+      s.listeners.forEach((fn) => fn(info));
+    });
+    device.addEventListener('uncapturederror', (e) => console.warn('[VU] WebGPU error:', e.error.message));
+
+    s.sampler = device.createSampler({
+      magFilter: 'linear', minFilter: 'linear',
+      addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge',
+    });
+    const F = GPUShaderStage.FRAGMENT;
+    const samp = (binding) => ({ binding, visibility: F, sampler: {} });
+    const tex = (binding) => ({ binding, visibility: F, texture: { sampleType: 'float' } });
+    const buf = (binding) => ({ binding, visibility: F, buffer: {} });
+    const bgl = (entries) => device.createBindGroupLayout({ entries });
+    s.bgl = {
+      pre: bgl([samp(0), { binding: 1, visibility: F, externalTexture: {} }, buf(2)]),
+      lum: bgl([samp(0), tex(1), buf(2)]),
+      up: bgl([samp(0), tex(1), buf(2)]),
+      final: bgl([samp(0), tex(1), tex(2), tex(3), buf(4)]),
+    };
+    current = s;
+    return s;
+  }
+
+  async function getShared() {
+    if (!shared) shared = createShared().catch((e) => { shared = null; throw e; });
+    const s = await shared;
+    if (s.lost) { shared = null; return getShared(); }
+    return s;
+  }
+
+  // Throw away the shared device (after repeated errors) so the next
+  // getShared() starts fresh. Every backend using it gets its lost callback.
+  VU.resetGpuDevice = () => { current?.device.destroy(); shared = null; current = null; };
+
   class WebGPUBackend {
     static async create(canvas) {
-      if (!navigator.gpu) throw new Error('WebGPU not available');
-      const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
-      if (!adapter) throw new Error('No WebGPU adapter');
-      const requiredFeatures = ['shader-f16', 'timestamp-query'].filter((f) => adapter.features.has(f));
-      const device = await adapter.requestDevice({ requiredFeatures });
+      const s = await getShared();
       const ctx = canvas.getContext('webgpu');
-      if (!ctx) {
-        device.destroy();
-        throw new Error('Could not get a webgpu canvas context');
-      }
-      return new WebGPUBackend(canvas, device, ctx);
+      if (!ctx) throw new Error('Could not get a webgpu canvas context');
+      return new WebGPUBackend(canvas, s, ctx);
     }
 
-    constructor(canvas, device, ctx) {
+    constructor(canvas, s, ctx) {
+      const device = s.device;
       this.name = 'WebGPU';
       this.canvas = canvas;
+      this.shared = s;
       this.device = device;
       this.ctx = ctx;
       this.f16 = device.features.has('shader-f16');
@@ -31,37 +77,22 @@
       this.lost = false;
       this.gpuMs = null;
       this.onLost = null;
-      this.pipes = new Map();
+      this.pipes = s.pipes;   // compiled pipelines are shared too: restarts are instant
+      this.sampler = s.sampler;
+      this.bgl = s.bgl;
       this.tex = {};
       this.views = {};
       this.bgs = {};
       this.u = new Float32Array(16);
 
-      device.lost.then((info) => {
+      this.lostListener = () => {
         if (this.destroyed) return;
         this.lost = true;
-        console.warn('[VU] WebGPU device lost:', info.message);
         this.onLost?.();
-      });
-      device.addEventListener('uncapturederror', (e) => console.warn('[VU] WebGPU error:', e.error.message));
-
-      this.sampler = device.createSampler({
-        magFilter: 'linear', minFilter: 'linear',
-        addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge',
-      });
-      this.ubuf = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-
-      const F = GPUShaderStage.FRAGMENT;
-      const samp = (binding) => ({ binding, visibility: F, sampler: {} });
-      const tex = (binding) => ({ binding, visibility: F, texture: { sampleType: 'float' } });
-      const buf = (binding) => ({ binding, visibility: F, buffer: {} });
-      const bgl = (entries) => device.createBindGroupLayout({ entries });
-      this.bgl = {
-        pre: bgl([samp(0), { binding: 1, visibility: F, externalTexture: {} }, buf(2)]),
-        lum: bgl([samp(0), tex(1), buf(2)]),
-        up: bgl([samp(0), tex(1), buf(2)]),
-        final: bgl([samp(0), tex(1), tex(2), tex(3), buf(4)]),
       };
+      s.listeners.add(this.lostListener);
+
+      this.ubuf = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 
       if (this.ts) {
         this.qs = device.createQuerySet({ type: 'timestamp', count: 2 });
@@ -224,10 +255,17 @@
       }
     }
 
+    // Frees this overlay's resources only; the shared device stays alive.
     destroy() {
       this.destroyed = true;
+      this.shared.listeners.delete(this.lostListener);
       try { this.ctx.unconfigure(); } catch {}
-      try { this.device.destroy(); } catch {}
+      for (const t of Object.values(this.tex)) t.destroy();
+      this.ubuf.destroy();
+      if (this.ts) { this.qs.destroy(); this.qResolve.destroy(); this.qRead.forEach((b) => b.destroy()); }
+      this.tex = {};
+      this.views = {};
+      this.bgs = {};
     }
   }
 

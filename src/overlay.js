@@ -22,8 +22,15 @@
       this.io.observe(video);
     }
 
-    makeCanvas() {
-      const c = document.createElement('canvas');
+    // Swap in a canvas that already has a GPU context (used when switching backends).
+    adoptCanvas(c) {
+      const old = this.canvas;
+      this.canvas = this.makeCanvas(c);
+      old.remove();
+    }
+
+    makeCanvas(existing) {
+      const c = existing || document.createElement('canvas');
       c.setAttribute('aria-hidden', 'true');
       c.dataset.vuOverlay = '';
       c.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;margin:0;padding:0;border:0;' +
@@ -103,6 +110,11 @@
         this.hud.style.zIndex = cs.zIndex === 'auto' ? '2147483646' : String(+cs.zIndex + 1);
       }
       return { outW: w, outH: h, visible: this.visible };
+    }
+
+    hide() {
+      this.css(this.canvas, this.styles, 'visibility', 'hidden');
+      this.setHud(null);
     }
 
     setHud(text) {

@@ -20,7 +20,11 @@
       this.alive = true;
       this.busy = false;
       this.errors = 0;
-      this.recovered = false;
+      this.attempt = 0;          // consecutive recovery attempts (drives backoff)
+      this.recovering = false;
+      this.okSince = 0;
+      this.lastError = null;
+      this.canvasUsed = false;   // canvas already holds a context of some kind
       this.autoTier = 1;
       this.ceiling = AUTO_MAX;
       this.ceilingUntil = 0;
@@ -37,47 +41,116 @@
       this.onFrame = this.onFrame.bind(this);
     }
 
-    async init() {
-      await this.createBackend(VU.forceBackend);
-      if (!this.alive) return;
-      this.video.requestVideoFrameCallback(this.onFrame);
-      await this.draw();
+    get state() {
+      return this.backend ? 'active' : 'recovering';
     }
 
-    async createBackend(force) {
-      if (force !== 'webgl2') {
+    async init() {
+      this.video.requestVideoFrameCallback(this.onFrame);
+      try {
+        await this.createBackend();
+      } catch (e) {
+        this.recover(e);
+        return;
+      }
+      if (this.alive) await this.draw();
+    }
+
+    // WebGPU uses the page's shared device, so this normally creates no new
+    // GPU context at all. WebGL2 is the fallback, rate-limited per page.
+    async createBackend() {
+      let backend = null;
+      const now = performance.now();
+      if (VU.forceBackend !== 'webgl2' && !((VU.webgpuBlockedUntil || 0) > now)) {
         try {
-          this.backend = await VU.WebGPUBackend.create(this.overlay.canvas);
+          if (this.canvasUsed && this.canvasKind !== 'webgpu') this.overlay.replaceCanvas();
+          backend = await VU.WebGPUBackend.create(this.overlay.canvas);
+          this.canvasUsed = true;
+          this.canvasKind = 'webgpu';
         } catch (e) {
-          console.info('[VU] WebGPU unavailable, falling back to WebGL2:', e.message);
-          this.overlay.replaceCanvas();
+          // Don't hammer WebGPU: try it again in a minute.
+          VU.webgpuBlockedUntil = performance.now() + 60000;
+          this.lastError = `WebGPU: ${e.message}`;
+          console.info('[VU] WebGPU unavailable, trying WebGL2:', e.message);
         }
       }
-      if (!this.alive) { this.backend?.destroy(); this.backend = null; return; }
-      if (!this.backend) this.backend = VU.WebGL2Backend.create(this.overlay.canvas);
-      this.backend.onLost = () => this.recover();
+      if (!backend) {
+        const t = performance.now();
+        VU.glCreates = (VU.glCreates || []).filter((x) => t - x < 60000);
+        if (VU.glCreates.length >= 3) throw new Error('Too many GPU context requests; waiting before trying again');
+        VU.glCreates.push(t);
+        if (this.canvasUsed) this.overlay.replaceCanvas();
+        this.canvasUsed = true;
+        this.canvasKind = 'webgl2';
+        backend = VU.WebGL2Backend.create(this.overlay.canvas);
+      }
+      if (!this.alive) { backend.destroy(); return; }
+      backend.onLost = () => this.recover(new Error('GPU device lost'));
+      this.backend = backend;
     }
 
-    // GPU device/context lost or repeated errors: retry once, then WebGL2, then give up.
-    async recover() {
-      if (!this.alive) return;
-      const second = this.recovered;
-      this.recovered = true;
+    // GPU device/context lost, repeated errors, or no GPU access right now:
+    // keep retrying with backoff (0.5 s ... 60 s). Never gives up for good,
+    // because Chrome lifts its GPU blocks after a while.
+    async recover(err) {
+      if (!this.alive || this.recovering) return;
+      this.recovering = true;
+      if (err) this.lastError = err.message || String(err);
+      const hard = this.backend?.name === 'WebGPU' && /repeated/.test(this.lastError || '');
       this.backend?.destroy();
       this.backend = null;
-      this.overlay.replaceCanvas();
+      this.overlay.hide(); // show the site's own video, not a frozen frame
+      if (hard) VU.resetGpuDevice?.();
+      const delays = [500, 2000, 5000, 15000, 30000, 60000];
+      while (this.alive) {
+        const d = delays[Math.min(this.attempt, delays.length - 1)];
+        this.attempt++;
+        console.info(`[VU] GPU recovery attempt ${this.attempt} in ${d / 1000}s (${this.lastError})`);
+        await new Promise((r) => setTimeout(r, d));
+        if (!this.alive) break;
+        try {
+          await this.createBackend();
+          if (this.backend) break;
+        } catch (e) {
+          this.lastError = e.message;
+        }
+      }
+      this.recovering = false;
+      this.errors = 0;
+      this.okSince = performance.now();
+      if (this.alive) this.draw();
+    }
+
+    // Running on WebGL2 only because WebGPU was unavailable earlier: once the
+    // block has expired, move back to WebGPU (at most every 2 minutes).
+    async maybeUpgrade() {
+      const now = performance.now();
+      if (this.backend?.name !== 'WebGL2' || VU.forceBackend === 'webgl2' || this.upgrading) return;
+      if ((VU.webgpuBlockedUntil || 0) > now || now - (this.lastUpgradeTry || 0) < 120000) return;
+      this.upgrading = true;
+      this.lastUpgradeTry = now;
       try {
-        await this.createBackend(second ? 'webgl2' : VU.forceBackend);
-        this.errors = 0;
+        const canvas = document.createElement('canvas');
+        const next = await VU.WebGPUBackend.create(canvas);
+        if (!this.alive || this.backend?.name !== 'WebGL2') { next.destroy(); return; }
+        const old = this.backend;
+        this.overlay.adoptCanvas(canvas);
+        this.canvasKind = 'webgpu';
+        next.onLost = () => this.recover(new Error('GPU device lost'));
+        this.backend = next;
+        old.destroy();
+        console.info('[VU] switched back to WebGPU');
         this.draw();
       } catch (e) {
-        this.fail('unsupported', e);
+        VU.webgpuBlockedUntil = performance.now() + 60000;
+      } finally {
+        this.upgrading = false;
       }
     }
 
     fail(reason, err) {
       console.warn(`[VU] disabling on this video (${reason}):`, err?.message || err);
-      this.onFail(this.video, reason);
+      this.onFail(this.video, reason, err);
     }
 
     tierFor(s) {
@@ -111,12 +184,17 @@
         this.errors = 0;
         this.info = o;
         this.win.frames++;
+        // After a minute of clean rendering, the next failure starts the backoff over.
+        if (this.attempt && performance.now() - this.okSince > 60000) { this.attempt = 0; this.lastError = null; }
+        this.maybeUpgrade();
       } catch (e) {
         if (e && e.name === 'SecurityError') {
           this.fail('cross-origin', e);
+        } else if (this.video.readyState < 2) {
+          // Source switching (ad, quality change, next video): not a GPU problem.
         } else if (++this.errors >= 3) {
           console.warn('[VU] repeated render errors, recovering:', e);
-          this.recover();
+          this.recover(new Error(`repeated render errors: ${e?.message || e}`));
         } else {
           console.warn('[VU] render error:', e);
         }
@@ -212,6 +290,7 @@
     status() {
       const o = this.info;
       return {
+        state: this.state, error: this.lastError, attempt: this.attempt,
         backend: this.backend?.name, fp16: !!this.backend?.f16,
         tier: o ? TIER_NAMES[o.tier] : null,
         tone: o ? TONE_NAMES[o.tone] : null,

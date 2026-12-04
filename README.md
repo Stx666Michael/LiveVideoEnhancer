@@ -43,7 +43,12 @@ Measured on an Apple Silicon Mac (WebGPU, fp16), GPU time per frame at 3840×216
 - **WebGPU** first (Metal on macOS, D3D12 on Windows): zero-copy `importExternalTexture`, fp16 shader math when the GPU
   supports `shader-f16`, GPU timing via `timestamp-query`, `powerPreference: 'high-performance'` so laptops use the
   discrete GPU. **WebGL2** fallback (ANGLE → Metal / D3D11) with the same passes, without true HDR.
-- GPU device loss → one retry, then WebGL2, then off for that video.
+- One GPU device per page, shared and reused across ads, quality switches and new videos. Chrome blocks GPU
+  access for a page that keeps creating GPU contexts, so the extension never creates one per video.
+- GPU device lost or GPU access blocked → the site's normal picture shows while it retries with backoff
+  (0.5 s up to 60 s), using WebGL2 if WebGPU isn't available and switching back to WebGPU later.
+- A cross-origin source (often an ad) is skipped; upscaling resumes when the next source starts.
+- The popup shows why it isn't active, including the browser's error message.
 
 ## Limits
 
