@@ -267,7 +267,10 @@
       if (method === 'cnn' && !this.cnn.ready(o.net)) method = o.netFallback;
       if (method !== 'off' && method !== 'perf' && scale <= 1.01) method = method === 'cnn' ? 'easu' : method;
       const net = method === 'cnn' ? o.net : null;
-      this.used = { method, net, scale };
+      // upscaled: false when the output is no bigger than the video, so
+      // nothing upscales (the final pass just reads the video).
+      const upscaled = method === 'cnn' || ((!!UP_TIER[method] || method === 'perf') && scale > 1.01);
+      this.used = { method, net, scale, upscaled };
 
       const [pre] = this.target('pre', sw, sh);
       const useAna = o.tone > 0;

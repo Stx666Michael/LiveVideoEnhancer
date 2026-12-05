@@ -606,6 +606,7 @@
       const u = this.backend?.used;
       if (!u || !u.method) return '—';
       if (u.method === 'cnn') return VU.NETS[u.net]?.label || u.net;
+      if (u.method !== 'off' && u.upscaled === false) return 'Not needed (output ≤ video size)';
       const s = this.getSettings();
       const want = this.ladder(s)[this.step ?? 0];
       const wantsNet = s.upscaleEnabled && want?.up === 'cnn' && u.scale >= 1.3;

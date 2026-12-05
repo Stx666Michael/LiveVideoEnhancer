@@ -174,7 +174,24 @@ void main() {
 
   const final = (o) => header(o) + `
 const mat3 P3M = mat3(vec3(0.8225, 0.0332, 0.0171), vec3(0.1774, 0.9669, 0.0724), vec3(0.0, 0.0, 0.9108));
-vec3 S(vec2 uv) { return textureLod(uT0, uv, 0.0).rgb; }
+vec3 tapM(vec2 uv) { return textureLod(uT0, uv, 0.0).rgb; }
+// Main image drawn smaller than it is: n x n box over one output pixel (see
+// S in wgsl.js). MAINSZ is the size of uT0.
+#define MAINSZ (uP[3].zw)
+vec3 S(vec2 uv) {
+  vec2 r = MAINSZ / OUTSZ;
+  if (max(r.x, r.y) > 1.05) {
+    ivec2 n = ivec2(clamp(ceil(r), 2.0, 8.0));
+    vec2 st = 1.0 / (vec2(n) * OUTSZ);
+    vec2 o = uv - 0.5 / OUTSZ + 0.5 * st;
+    vec3 acc = vec3(0.0);
+    for (int j = 0; j < n.y; j++) {
+      for (int i = 0; i < n.x; i++) { acc += tapM(o + vec2(i, j) * st); }
+    }
+    return acc / float(n.x * n.y);
+  }
+  return tapM(uv);
+}
 vec3 SP(vec2 uv) { return textureLod(uT1, uv, 0.0).rgb; }
 
 vec3 catmull(vec2 uv) {
@@ -203,6 +220,8 @@ vec3 catmull(vec2 uv) {
 }
 
 vec3 perf(vec2 uv) {
+  // Video drawn smaller than it is: box-filtered main image (the video here).
+  if (any(greaterThan(SRC, OUTSZ * 1.05))) { return S(uv); }
   vec3 cr = catmull(uv);
   vec3 bil = SP(uv);
   return clamp(cr + (cr - bil) * (SHARP * 0.8), 0.0, 1.0);

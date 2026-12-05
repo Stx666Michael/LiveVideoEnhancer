@@ -142,7 +142,7 @@
       const sharp = method === 'off' ? 0 : o.sharp;
       const scaleUp = o.outW > sw || o.outH > sh;
       const useUp = method !== 'off' && tier > 0 && scaleUp;
-      this.used = { method, net: null, scale: Math.max(o.outW / sw, o.outH / sh) };
+      this.used = { method, net: null, scale: Math.max(o.outW / sw, o.outH / sh), upscaled: useUp || (method === 'perf' && scaleUp) };
       const lw = Math.ceil(sw / 8), lh = Math.ceil(sh / 8);
       const pre = this.target('pre', sw, sh);
       const lum = this.target('lum', lw, lh);
@@ -152,7 +152,8 @@
       u[0] = sw; u[1] = sh; u[2] = o.outW; u[3] = o.outH;
       u[4] = sharp; u[5] = tone; u[6] = o.peak; u[7] = o.strength;
       u[8] = o.compare ? 1 : 0; u[9] = 0; u[10] = scaleUp ? 1 : 0; u[11] = 0;
-      u[12] = lw; u[13] = lh; u[14] = 0; u[15] = 0;
+      u[12] = lw; u[13] = lh;
+      u[14] = useUp ? o.outW : sw; u[15] = useUp ? o.outH : sh; // size of the final pass's main image
 
       gl.bindVertexArray(this.vao);
       gl.disable(gl.BLEND);

@@ -261,13 +261,22 @@ fn maxc(c: vec3f) -> f32 { return max(c.r, max(c.g, c.b)); }
 fn tapM(uv: vec2f) -> vec3f { return textureSampleLevel(mainT, samp, uv, 0.0).rgb; }
 fn SP(uv: vec2f) -> vec3f { return textureSampleLevel(preT, samp, uv, 0.0).rgb; }
 
-// The main image at this output position. A network's 2x output drawn smaller
-// than 2x gets a 4-tap box (about one output pixel) instead of point-ish
-// bilinear, so it doesn't alias.
+// The main image at this output position. Drawn smaller than it is (a
+// network's 2x output below 2x, or the video itself in a small player), it is
+// averaged over one output pixel with an n x n grid of bilinear taps instead
+// of point-ish bilinear, so it doesn't alias. n follows the ratio (2..8 per
+// axis), keeping taps at most one source texel apart up to 8x.
 fn S(uv: vec2f) -> vec3f {
-  if (P.mainSize.x > P.outSize.x * 1.05) {
-    let q = 0.25 / P.outSize;
-    return 0.25 * (tapM(uv - q) + tapM(uv + q) + tapM(uv + vec2f(q.x, -q.y)) + tapM(uv + vec2f(-q.x, q.y)));
+  let r = P.mainSize / P.outSize;
+  if (max(r.x, r.y) > 1.05) {
+    let n = vec2i(clamp(ceil(r), vec2f(2.0), vec2f(8.0)));
+    let st = 1.0 / (vec2f(n) * P.outSize);
+    let o = uv - 0.5 / P.outSize + 0.5 * st;
+    var acc = vec3f(0.0);
+    for (var j = 0; j < n.y; j++) {
+      for (var i = 0; i < n.x; i++) { acc += tapM(o + vec2f(f32(i), f32(j)) * st); }
+    }
+    return acc / f32(n.x * n.y);
   }
   return tapM(uv);
 }
@@ -299,6 +308,9 @@ fn catmull(uv: vec2f) -> vec3f {
 }
 
 fn perf(uv: vec2f) -> vec3f {
+  // Video drawn smaller than it is: Catmull-Rom would alias; the main image
+  // is the video here, so take the box-filtered one.
+  if (any(P.srcSize > P.outSize * 1.05)) { return S(uv); }
   let cr = catmull(uv);
   let bil = SP(uv);
   return clamp(cr + (cr - bil) * (P.sharp * 0.8), vec3f(0.0), vec3f(1.0));
