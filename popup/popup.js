@@ -102,32 +102,56 @@
 
   const esc = (x) => String(x).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
+  // Status card: a header (state + GPU backend), then for an active video
+  // three figures (output size, frame rate, GPU time) and one line per feature.
+  function head(kind, title, chip) {
+    return `<div class="st-head"><span class="dot ${kind}"></span><b>${title}</b>` +
+      (chip ? `<span class="chip">${esc(chip)}</span>` : '') + '</div>';
+  }
+  const tile = (k, v, sub) => `<div class="tile"><span class="k">${k}</span><span class="v">${esc(v)}</span>` +
+    `<span class="s">${sub ? esc(sub) : '&nbsp;'}</span></div>`;
+  const feat = (name, value, on) => `<div><dt>${name}</dt><dd class="${on ? '' : 'off'}">${esc(on ? value : 'Off')}</dd></div>`;
+
+  function active(st) {
+    const fg = st.fgInfo;
+    const chip = `${st.backend || ''}${st.fp16 ? ' · fp16' : ''}`;
+    const upscaled = st.out && st.out !== st.src;
+    const tiles = [
+      tile('Output', st.out || st.src, upscaled ? `from ${st.src}` : 'native size'),
+      fg && fg.out ? tile('FPS', `${fg.out}`, `from ${st.fps}`) : tile('FPS', `${st.fps || '—'}`, 'source'),
+      tile('GPU', st.gpuMs != null ? `${st.gpuMs.toFixed(1)} ms` : '—', 'per frame'),
+    ];
+    // "HDR · peak 4× · display 2.0×" -> "Peak 4× · display 2.0×"
+    const tone = (st.tone || '').replace(/^HDR · p/, 'P');
+    let fgText = '';
+    if (fg) fgText = fg.note ? fg.note : `${fg.mode} · ${fg.tier}${fg.auto ? ' (auto)' : ''}`;
+    return head('ok', 'Active', chip) +
+      `<div class="tiles">${tiles.join('')}</div>` +
+      '<dl class="feats">' +
+      feat('Upscale', `${st.tier || '—'}${st.upAuto ? ' (auto)' : ''}`, st.upscaleOn) +
+      feat('HDR', tone, st.hdrOn) +
+      feat('Frame gen', fgText, !!fg) +
+      '</dl>';
+  }
+
   function showStatus(st) {
     const el = $('status');
-    el.className = 'status';
+    const note = (kind, title, text) => head(kind, title) + (text ? `<p>${text}</p>` : '');
     if (!st || st.state === 'none') {
-      el.textContent = 'No video found on this page yet. Start playing one.';
+      el.innerHTML = note('idle', 'No video yet', 'Start playing a video on this page.');
       return;
     }
     const msg = {
-      active: () => {
-        el.classList.add('ok');
-        const parts = [`<b>Active</b> · ${esc(st.backend)}${st.fp16 ? ' (fp16)' : ''}`];
-        if (st.out) parts.push(`${esc(st.src)} → ${esc(st.out)}`);
-        parts.push(`Upscale: ${esc(st.tier || '—')}`);
-        parts.push(`${esc(st.tone || '')}${st.gpuMs != null ? ` · GPU ${st.gpuMs.toFixed(2)} ms` : ''}`);
-        if (st.fg) parts.push(`Frame gen: ${esc(st.fg)}`);
-        return parts.join('<br>');
-      },
-      idle: () => 'Video found. It starts once it plays and is at least 320 px wide.',
-      disabled: () => 'Turned off for this site.',
-      'nothing-on': () => 'Upscale, HDR and frame generation are all off.',
-      drm: () => { el.classList.add('warn'); return '<b>DRM-protected video.</b> The browser does not let extensions read its frames.'; },
-      recovering: () => { el.classList.add('warn'); return `<b>Waiting for the GPU</b> (attempt ${st.attempt || 1}). Retrying automatically; the normal picture shows meanwhile.`; },
-      'cross-origin': () => { el.classList.add('warn'); return '<b>This video comes from another site</b> that doesn’t allow reading its frames (often an ad). Upscaling resumes with the next video.'; },
-      failed: () => { el.classList.add('warn'); return '<b>Couldn’t process this video.</b>'; },
+      active: () => active(st),
+      idle: () => note('idle', 'Video found', 'It starts once it plays and is at least 320 px wide.'),
+      disabled: () => note('idle', 'Off for this site'),
+      'nothing-on': () => note('idle', 'Nothing to do', 'Upscale, HDR and frame generation are all off.'),
+      drm: () => note('warn', 'DRM-protected video', 'The browser doesn’t let extensions read its frames.'),
+      recovering: () => note('warn', `Waiting for the GPU (attempt ${st.attempt || 1})`, 'Retrying automatically; the normal picture shows meanwhile.'),
+      'cross-origin': () => note('warn', 'Video from another site', 'It doesn’t allow reading its frames (often an ad). Resumes with the next video.'),
+      failed: () => note('warn', 'Couldn’t process this video'),
     }[st.state];
-    el.innerHTML = msg ? msg() : esc(st.state);
+    el.innerHTML = msg ? msg() : note('idle', esc(st.state));
     if (st.error && st.state !== 'active') {
       const d = document.createElement('div');
       d.className = 'err';

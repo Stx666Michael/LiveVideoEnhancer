@@ -530,7 +530,25 @@
       return Math.min(MULTS[Math.min(i, MULTS.length - 1)] * fps, this.pacer.refreshHz);
     }
 
-    // Short frame-generation summary (popup) and the HUD lines.
+    // Frame generation for the popup's status panel: what runs, or why not.
+    fgInfo() {
+      const s = this.getSettings();
+      if (!s.fgEnabled || !this.backend) return null;
+      const b = this.backend;
+      if (!b.fg || b.fg.failed || !b.fgLive) return { note: this.fgLabel(false) };
+      const fps = this.videoFps;
+      const want = MULTS[multIndex(s.fgMultiplier)];
+      const m = this.multFor(s);
+      const st = this.fgStats;
+      return {
+        mode: multLabel(want) + (m !== want ? ` → ${multLabel(m)}` : ''),
+        tier: VU.FG_TIERS[b.fg.tier].name,
+        auto: !(s.fgQuality in FG_FIXED),
+        out: st ? Math.round(st.pps) : Math.round(fps * this.pacer.effective(m, fps)),
+      };
+    }
+
+    // Short frame-generation summary (HUD) and the HUD lines.
     fgLabel(long) {
       const s = this.getSettings();
       if (!s.fgEnabled) return null;
@@ -619,7 +637,12 @@
         out: o ? `${o.outW}×${o.outH}` : null,
         gpuMs: this.backend?.gpuMs ?? null,
         hdrCapable: !!this.backend?.supportsHdr,
+        fps: Math.round(this.videoFps),
+        upscaleOn: !!this.getSettings().upscaleEnabled,
+        upAuto: this.getSettings().upscaleMode === 'auto',
+        hdrOn: !!this.getSettings().hdrEnabled,
         fg: this.fgLabel(false),
+        fgInfo: this.fgInfo(),
       };
     }
 

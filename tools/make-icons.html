@@ -1,0 +1,61 @@
+<!doctype html>
+<!-- Renders icons/icon.svg (and icons/icon-16.svg for 16 px) into the PNG sizes the
+     manifest uses, with Chrome's recommended padding, and previews them on light and
+     dark backgrounds. Serve the repo root (python3 -m http.server 8766) and open
+     /tools/make-icons.html; "Download" saves icon-<size>.png for icons/. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Icon sizes · Live Video Enhancer</title>
+  <style>
+    body { margin: 0; font: 13px system-ui, sans-serif; color: #222; }
+    .band { display: flex; gap: 28px; align-items: flex-end; padding: 22px 26px; }
+    .band.dark { background: #202124; color: #ddd; }
+    .band.light { background: #f1f3f4; }
+    figure { margin: 0; text-align: center; }
+    figcaption { margin-top: 6px; font-size: 11px; opacity: .7; }
+    .zoom canvas { image-rendering: pixelated; }
+    button { margin: 16px 26px; font: inherit; }
+  </style>
+</head>
+<body>
+  <div class="band light" id="light"></div>
+  <div class="band dark" id="dark"></div>
+  <div class="band light zoom" id="zoom"></div>
+  <button id="dl" type="button">Download PNGs</button>
+  <script>
+    // size -> [source, padding in px]. 128: 96 px artwork with 16 px transparent
+    // padding (Chrome Web Store guideline); small sizes nearly full-bleed.
+    const SIZES = { 16: ['../icons/icon-16.svg', 0], 32: ['../icons/icon.svg', 1], 48: ['../icons/icon.svg', 2], 128: ['../icons/icon.svg', 16] };
+    const load = (src) => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = src; });
+    (async () => {
+      const out = {};
+      for (const [size, [src, pad]] of Object.entries(SIZES)) {
+        const im = await load(src);
+        const c = document.createElement('canvas');
+        c.width = c.height = +size;
+        c.getContext('2d').drawImage(im, pad, pad, size - 2 * pad, size - 2 * pad);
+        out[size] = c.toDataURL('image/png');
+        for (const band of ['light', 'dark']) {
+          const f = document.createElement('figure');
+          const i = new Image(); i.src = out[size]; i.width = i.height = +size;
+          f.append(i, Object.assign(document.createElement('figcaption'), { textContent: `${size} px` }));
+          document.getElementById(band).append(f);
+        }
+        const z = document.createElement('figure');
+        const zc = document.createElement('canvas'); zc.width = zc.height = +size;
+        zc.getContext('2d').drawImage(c, 0, 0);
+        zc.style.width = zc.style.height = `${Math.max(96, size)}px`;
+        z.append(zc, Object.assign(document.createElement('figcaption'), { textContent: `${size} px, magnified` }));
+        document.getElementById('zoom').append(z);
+      }
+      window.__icons = out;
+      document.getElementById('dl').onclick = () => {
+        for (const [size, url] of Object.entries(out)) {
+          const a = document.createElement('a'); a.href = url; a.download = `icon-${size}.png`; a.click();
+        }
+      };
+    })();
+  </script>
+</body>
+</html>

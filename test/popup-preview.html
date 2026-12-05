@@ -21,14 +21,19 @@
           onChanged: { addListener() {} } },
         tabs: {
           query: async () => [{ id: 1, url: 'https://www.youtube.com/watch?v=x' }],
-          sendMessage: (_id, _m, cb) => setTimeout(() => cb({ state: 'active', host: 'www.youtube.com',
-            backend: 'WebGPU', fp16: true, tier: 'FSRCNNX 8', tone: 'HDR · peak 4×', src: '1920×1080', out: '3840×2160', gpuMs: 7.81,
-            fg: 'Match display Quality (auto) · 24 → 120 fps' }), 50), create: () => {} },
+          sendMessage: (_id, _m, cb) => setTimeout(() => cb(parent.__status), 50), create: () => {} },
         runtime2: null,
         runtime: { lastError: null, getURL: (p) => p },
       };
     <\/script>`;
     window.__store = { tier: 'quality', hdrMode: 'off', fgEnabled: true };
+    // ?state=drm|recovering|idle|none|... previews the other status cards.
+    const state = new URLSearchParams(location.search).get('state') || 'active';
+    window.__status = state === 'active' ? {
+      state, host: 'www.youtube.com', backend: 'WebGPU', fp16: true, tier: 'EASU anime', tone: 'HDR · peak 4×',
+      src: '1920×1080', out: '2626×1477', gpuMs: 6.03, fps: 25, upscaleOn: true, upAuto: false, hdrOn: true,
+      fgInfo: { mode: 'Match display', tier: 'Quality', auto: false, out: 109 },
+    } : { state, host: 'www.youtube.com', attempt: 2, error: state === 'recovering' ? 'GPU device lost' : null };
     f.srcdoc = html.replace('<head>', '<head><base href="' + new URL('../popup/', location.href) + '">' + stub);
   });
 </script>

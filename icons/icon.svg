@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- Live Video Enhancer: a crisp play glyph coming out of a trail of pixels
+       (low-res video made sharp; the trail also reads as motion / added frames).
+       Full-bleed master; tools/make-icons.html adds the padding per size. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3D8BFF"/>
+      <stop offset="1" stop-color="#8A4DFF"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="34" fill="url(#bg)"/>
+  <path d="M60 40 L60 88 L98 64 Z" fill="#fff" stroke="#fff" stroke-width="12" stroke-linejoin="round"/>
+  <g fill="#fff">
+    <rect x="37" y="42" width="11" height="11" rx="2.4" opacity="0.85"/>
+    <rect x="37" y="58" width="11" height="11" rx="2.4" opacity="0.85"/>
+    <rect x="37" y="74" width="11" height="11" rx="2.4" opacity="0.85"/>
+    <rect x="22" y="50" width="8" height="8" rx="1.8" opacity="0.5"/>
+    <rect x="22" y="69" width="8" height="8" rx="1.8" opacity="0.5"/>
+  </g>
+</svg>

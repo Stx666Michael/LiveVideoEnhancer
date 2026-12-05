@@ -4,9 +4,19 @@
   "version": "0.3.1",
   "description": "Enhances web video live on your GPU: trained-network upscaling (FSRCNNX, Anime4K), SDR-to-HDR, and frame generation.",
   "permissions": ["storage", "activeTab"],
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
   "action": {
     "default_title": "Live Video Enhancer",
-    "default_popup": "popup/popup.html"
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    }
   },
   "content_scripts": [
     {

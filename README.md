@@ -177,6 +177,8 @@ Serve the folder (`python3 -m http.server 8766`) and open:
   real-photo scene.
 - `test/hdr.html`: the HDR measurements above (needs an HDR-capable browser and screen).
 - `test/popup-preview.html`: the popup with a stubbed `chrome` API.
+- `tools/make-icons.html`: renders `icons/icon.svg` (and `icons/icon-16.svg` for the toolbar's 16 px) into the PNG
+  sizes the manifest uses, previews them on light and dark backgrounds, and downloads them for `icons/`.
 
 To update a network: replace its `.glsl` in `third_party/`, then `node tools/mpv-to-ir.mjs third_party/<dir>/<file>.glsl`.
 
