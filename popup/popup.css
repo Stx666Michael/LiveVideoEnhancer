@@ -40,3 +40,11 @@ h2 { font-size: 13px; margin: 0; font-weight: 650; }
 .switch.small input:checked + span::after { transform: translateX(13px); }
 .off { opacity: .45; pointer-events: none; }
 button { font: inherit; padding: 3px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer; }
+details.more { margin: 2px 0 2px; }
+details.more > summary { list-style: none; cursor: pointer; color: var(--muted); font-size: 12px; padding: 4px 0;
+  user-select: none; display: flex; align-items: center; gap: 5px; }
+details.more > summary::-webkit-details-marker { display: none; }
+details.more > summary::before { content: "▸"; font-size: 10px; transition: transform .15s; }
+details.more[open] > summary::before { transform: rotate(90deg); }
+details.more > summary:hover { color: var(--fg); }
+details.more[open] > summary { margin-bottom: 2px; }

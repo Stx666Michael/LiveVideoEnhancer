@@ -71,8 +71,9 @@
       this.fgStep = null;        // index into FG_LADDER (Auto)
       this.fgFloor = 0;
       this.fgFloorUntil = 0;
-      this.fgCap = null;         // Auto's multiplier cap (index into MULTS), null = none
+      this.fgCap = null;         // Auto quality only: multiplier cap (index into MULTS), null = none
       this.fgCapUntil = 0;
+      this.fgSlow = 0;           // consecutive slow windows (one spike doesn't cap)
       this.fgStats = null;
       this.fgLoad = null;
       this.audioState = null;
@@ -375,10 +376,12 @@
       return FG_LADDER[this.fgStep];
     }
 
-    // Multiplier in use: the one asked for, unless Auto had to cap it.
+    // Multiplier in use: the one chosen in the popup. Only with Auto quality
+    // may it be capped, as the last step when the GPU can't keep up.
     multFor(s) {
       const req = multIndex(s.fgMultiplier);
-      return MULTS[this.fgCap != null ? Math.min(req, this.fgCap) : req];
+      const auto = !(s.fgQuality in FG_FIXED);
+      return MULTS[auto && this.fgCap != null ? Math.min(req, this.fgCap) : req];
     }
 
     startLoop() {
@@ -444,8 +447,9 @@
 
     // Auto with frame generation on: decides on total GPU load per second
     // (source frames + generated frames). When slow, steps down whichever of
-    // frame generation / upscaling costs more; when neither can go lower,
-    // caps the multiplier.
+    // frame generation / upscaling costs more, only for the ones set to Auto.
+    // With Auto quality, the multiplier is capped as the last step (after two
+    // slow checks in a row) and raised again as soon as the next one up fits.
     evalAutoFg(now, s, miss, st) {
       const b = this.backend, fps = this.videoFps;
       const L = this.ladder(s);
@@ -453,7 +457,8 @@
       const fgAuto = !(s.fgQuality in FG_FIXED);
       const fgCan = fgAuto && this.fgStep < FG_LADDER.length - 1;
       const req = multIndex(s.fgMultiplier);
-      const cur = this.fgCap != null ? Math.min(this.fgCap, req) : req;
+      if (!fgAuto || (this.fgCap != null && this.fgCap >= req)) this.fgCap = null;
+      const cur = this.fgCap != null ? this.fgCap : req;
       let load = null, costUp = 0, costFg = 0;
       if (b.gpuMs != null) {
         costUp = b.gpuMs * fps;
@@ -462,8 +467,26 @@
       }
       this.fgLoad = load;
       const starve = st.starve || 0;
-      const slow = load != null ? load > 0.6 : (miss > 0.05 || starve > 0.05);
+      // Without GPU timing, only our own late frames count: the video's
+      // dropped-frame count includes the browser's own drops.
+      const slow = load != null ? load > 0.6 : starve > 0.05;
       const roomy = load != null ? load < 0.25 : (miss < 0.01 && starve < 0.005);
+      this.fgSlow = slow ? this.fgSlow + 1 : 0;
+
+      // Capped: raise the multiplier as soon as the next one up would fit.
+      if (this.fgCap != null && !slow && now > this.fgCapUntil) {
+        const ok = load != null
+          ? load + ((b.fg?.presentMs || 0) * (this.ppsAt(cur + 1, fps) - this.ppsAt(cur, fps))) / 1000 < 0.5
+          : roomy;
+        if (ok) {
+          this.fgCap = cur + 1 >= req ? null : cur + 1;
+          this.fgCapUntil = now + 10000;
+          this.lastSwitch = now;
+          this.calm = 0;
+          return;
+        }
+      }
+
       if (slow) {
         this.calm = 0;
         if (now - this.lastSwitch <= 3000) return;
@@ -477,9 +500,9 @@
           this.floor = this.step;
           this.floorUntil = now + 60000;
           VU.lastStep[s.upscaleMode] = this.step;
-        } else if (cur > 0) {
+        } else if (fgAuto && cur > 0 && this.fgSlow >= 2) {
           this.fgCap = cur - 1;
-          this.fgCapUntil = now + 60000;
+          this.fgCapUntil = now + 10000;
         } else {
           return;
         }
@@ -487,9 +510,7 @@
       } else if (roomy) {
         if (++this.calm < 5) return;
         this.calm = 0;
-        if (this.fgCap != null && now > this.fgCapUntil) {
-          this.fgCap = this.fgCap + 1 >= req ? null : this.fgCap + 1;
-        } else if (s.upscaleEnabled && this.step > (now < this.floorUntil ? this.floor : 0)) {
+        if (s.upscaleEnabled && this.step > (now < this.floorUntil ? this.floor : 0)) {
           this.step--;
           VU.lastStep[s.upscaleMode] = this.step;
         } else if (fgAuto && this.fgStep > (now < this.fgFloorUntil ? this.fgFloor : 0)) {
@@ -502,6 +523,11 @@
       } else {
         this.calm = 0;
       }
+    }
+
+    // Generated frames per second shown at multiplier index i.
+    ppsAt(i, fps) {
+      return Math.min(MULTS[Math.min(i, MULTS.length - 1)] * fps, this.pacer.refreshHz);
     }
 
     // Short frame-generation summary (popup) and the HUD lines.
@@ -519,7 +545,7 @@
       const tier = VU.FG_TIERS[b.fg.tier].name + (s.fgQuality in FG_FIXED ? '' : ' (auto)');
       const st = this.fgStats;
       const out = st ? Math.round(st.pps) : Math.round(fps * this.pacer.effective(m, fps));
-      const head = `${multLabel(want)}${m !== want ? ` → ${multLabel(m)} (GPU)` : ''} ${tier} · ${fps.toFixed(0)} → ${out} fps`;
+      const head = `${multLabel(want)}${m !== want ? ` → ${multLabel(m)} (auto)` : ''} ${tier} · ${fps.toFixed(0)} → ${out} fps`;
       if (!long) return head;
       const ms = [];
       if (b.flowMs != null) ms.push(`flow ${b.flowMs.toFixed(2)} ms`);

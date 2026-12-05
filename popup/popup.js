@@ -89,6 +89,12 @@
     for (const id of SLIDERS) {
       $(id).addEventListener('input', (e) => { save({ [id]: +e.target.value }); render(); });
     }
+    // "More settings" stay open or closed per section between popup openings.
+    for (const d of document.querySelectorAll('details.more')) {
+      const key = `vu-more-${d.dataset.more}`;
+      try { d.open = localStorage.getItem(key) === '1'; } catch {}
+      d.addEventListener('toggle', () => { try { localStorage.setItem(key, d.open ? '1' : '0'); } catch {} });
+    }
     $('calibrate').addEventListener('click', () => {
       chrome.tabs.create({ url: chrome.runtime.getURL('calibrate/calibrate.html') });
     });

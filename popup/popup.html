@@ -25,17 +25,19 @@
           <option value="performance">Performance</option>
         </select>
       </label>
-      <p class="hint" id="upHint"></p>
-      <label class="row" id="restoreRow"><span>Restore blurry anime</span><input type="checkbox" id="animeRestore"></label>
-      <label class="row col"><span>Sharpness <output id="sharpnessV"></output></span>
-        <input type="range" id="sharpness" min="0" max="1" step="0.05"></label>
-      <label class="row"><span>Max output</span>
-        <select id="maxOutput">
-          <option value="1440">1440p</option>
-          <option value="2160">4K</option>
-          <option value="native">Screen native</option>
-        </select>
-      </label>
+      <details class="more" data-more="up"><summary>More settings</summary>
+        <p class="hint" id="upHint"></p>
+        <label class="row" id="restoreRow"><span>Restore blurry anime</span><input type="checkbox" id="animeRestore"></label>
+        <label class="row col"><span>Sharpness <output id="sharpnessV"></output></span>
+          <input type="range" id="sharpness" min="0" max="1" step="0.05"></label>
+        <label class="row"><span>Max output</span>
+          <select id="maxOutput">
+            <option value="1440">1440p</option>
+            <option value="2160">4K</option>
+            <option value="native">Screen native</option>
+          </select>
+        </label>
+      </details>
     </div>
   </section>
 
@@ -49,6 +51,7 @@
           <option value="sdr">HDR look (any screen)</option>
         </select>
       </label>
+      <details class="more" data-more="hdr"><summary>More settings</summary>
       <p class="hint" id="hdrHint"></p>
       <div id="hdrOutRows">
         <label class="row col"><span>Peak brightness <output id="hdrPeakV"></output></span>
@@ -67,20 +70,13 @@
       </div>
       <label class="row col" id="lookRow"><span>HDR look strength <output id="hdrStrengthV"></output></span>
         <input type="range" id="hdrStrength" min="0" max="1" step="0.05"></label>
+      </details>
     </div>
   </section>
 
   <section>
     <div class="head"><h2>Frame generation</h2><label class="switch small"><input type="checkbox" id="fgEnabled"><span></span></label></div>
     <div id="fgBody">
-      <label class="row"><span>Frames</span>
-        <select id="fgMultiplier">
-          <option value="2">2×</option>
-          <option value="3">3×</option>
-          <option value="4">4×</option>
-          <option value="display">Match display</option>
-        </select>
-      </label>
       <label class="row"><span>Quality</span>
         <select id="fgQuality">
           <option value="auto">Auto (adapts to GPU)</option>
@@ -89,9 +85,19 @@
           <option value="performance">Performance</option>
         </select>
       </label>
-      <p class="hint" id="fgHint"></p>
-      <label class="row"><span>Keep audio in sync</span><input type="checkbox" id="fgAudioSync"></label>
-      <p class="hint" id="fgAudioHint"></p>
+      <details class="more" data-more="fg"><summary>More settings</summary>
+        <label class="row"><span>Frames</span>
+          <select id="fgMultiplier">
+            <option value="2">2×</option>
+            <option value="3">3×</option>
+            <option value="4">4×</option>
+            <option value="display">Match display</option>
+          </select>
+        </label>
+        <p class="hint" id="fgHint"></p>
+        <label class="row"><span>Keep audio in sync</span><input type="checkbox" id="fgAudioSync"></label>
+        <p class="hint" id="fgAudioHint"></p>
+      </details>
     </div>
   </section>
 

@@ -85,7 +85,7 @@ There are no game motion vectors here (as DLSS has), so motion is estimated from
 
 | Quality | Motion search | Displayed frame |
 |---|---|---|
-| Auto | Starts at Quality; steps down with GPU load (then the upscaler, then the multiplier) | |
+| Auto | Starts at Quality; steps down with GPU load (then the upscaler, if it's on Auto too; then, last, the multiplier) | |
 | Quality | 960×540 working size, both directions, ¼-px | per-pixel choice among nearby vectors, Catmull-Rom fetch |
 | Balanced | 640×360, both directions, sub-pixel | motion at time t chosen by a two-sided match |
 | Performance | 480×270, one direction | inline projection, bilinear fetch |
@@ -110,6 +110,9 @@ Scene cuts are detected and show the nearest real frame (no blended frame). GPU 
   the page; that routing stays until the page reloads, and pages that already route the video's sound themselves
   are left alone.
 - **Before / after split**: the left half shows the real frames only (no generated frames).
+- The multiplier you pick is used as is (limited only by the screen's refresh rate) unless Quality is **Auto**: then,
+  when the GPU stays overloaded after lighter tiers, it is lowered one step, and raised again as soon as the next
+  step up fits. A fixed quality tier is never changed.
 - The stats overlay shows the multiplier and tier in use, source → shown fps, motion and per-frame GPU time, total
   GPU load, the delay, starved refreshes and how evenly the frames are spaced.
 
