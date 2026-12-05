@@ -1,6 +1,8 @@
 // Standalone test page: runs the same content-script code without the
 // extension, on a generated test video (canvas -> captureStream -> <video>).
-// URL params: backend=webgl2, tier=..., hdr=..., compare=0, w=, h=, src=<video url>
+// URL params: backend=webgl2, up=..., hdr=..., compare=0, w=, h=, src=<video url>,
+// fg=2|3|4|display (frame generation), fgq=auto|quality|balanced|performance,
+// fps=24 (generated video's frame rate)
 (() => {
   const VU = globalThis.__VU;
   const q = new URLSearchParams(location.search);
@@ -13,7 +15,11 @@
     hdrMode: q.get('hdr') && q.get('hdr') !== 'off' ? q.get('hdr') : 'auto',
     compare: q.get('compare') !== '0',
     stats: true,
+    fgEnabled: !!q.get('fg') && q.get('fg') !== 'off',
+    fgMultiplier: q.get('fg') && q.get('fg') !== 'off' ? q.get('fg') : 'display',
+    fgQuality: q.get('fgq') || 'auto',
   };
+  const FPS = +(q.get('fps') || 30);
 
   const video = document.getElementById('v');
   const W = +(q.get('w') || 960), H = +(q.get('h') || 540);
@@ -91,20 +97,28 @@
       for (let i = 0; i < 12; i++) {
         g.beginPath(); g.moveTo(12 + i * 6, H - 20); g.lineTo(60 + i * 6, H - 120); g.stroke();
       }
+      // Panning texture strip (frame generation: smooth motion test) and a
+      // static subtitle over it (must stay crisp, no halo).
+      const px = ((t * 240) % 240);
+      for (let k = -1; k < Math.ceil(W / 240) + 1; k++) g.drawImage(tex, k * 240 - px, H - 360, 240, 160);
+      g.font = 'bold 22px sans-serif'; g.lineWidth = 4; g.strokeStyle = '#000'; g.fillStyle = '#fff';
+      g.strokeText('Subtitles stay still while the picture moves', 40, H - 230);
+      g.fillText('Subtitles stay still while the picture moves', 40, H - 230);
+
       g.font = '12px monospace'; g.fillStyle = '#9f9';
       g.fillText(`t=${t.toFixed(2)}`, W - 90, H - 8);
     };
 
-    video.srcObject = cv.captureStream(30);
+    video.srcObject = cv.captureStream(FPS);
     const t0 = performance.now();
     draw(0);
-    setInterval(() => draw((performance.now() - t0) / 1000), 1000 / 30);
+    setInterval(() => draw((performance.now() - t0) / 1000), 1000 / FPS);
   }
   video.play().catch(() => {});
 
   // Controls.
   VU.loadSettings().then((s) => {
-    for (const id of ['upscaleMode', 'hdrMode']) {
+    for (const id of ['upscaleMode', 'hdrMode', 'fgMultiplier', 'fgQuality']) {
       const el = document.getElementById(id);
       el.value = s[id];
       el.addEventListener('change', () => VU.saveSettings({ [id]: el.value }));
@@ -114,7 +128,7 @@
       el.value = s[id];
       el.addEventListener('input', () => VU.saveSettings({ [id]: +el.value }));
     }
-    for (const id of ['upscaleEnabled', 'hdrEnabled', 'compare', 'stats']) {
+    for (const id of ['upscaleEnabled', 'hdrEnabled', 'fgEnabled', 'compare', 'stats']) {
       const el = document.getElementById(id);
       el.checked = s[id];
       el.addEventListener('change', () => VU.saveSettings({ [id]: el.checked }));

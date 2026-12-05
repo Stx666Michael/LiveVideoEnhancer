@@ -2,7 +2,7 @@
 <!-- Dev aid: renders the real popup outside the extension with a stubbed chrome.* API. -->
 <html lang="en">
 <head><meta charset="utf-8"><title>Popup preview</title>
-<style>body{margin:0;background:#888}iframe{border:0;width:320px;height:640px;margin:16px;background:#fff}</style></head>
+<style>body{margin:0;background:#888}iframe{border:0;width:320px;height:900px;margin:16px;background:#fff}</style></head>
 <body>
 <iframe id="f"></iframe>
 <script>
@@ -22,12 +22,13 @@
         tabs: {
           query: async () => [{ id: 1, url: 'https://www.youtube.com/watch?v=x' }],
           sendMessage: (_id, _m, cb) => setTimeout(() => cb({ state: 'active', host: 'www.youtube.com',
-            backend: 'WebGPU', fp16: true, tier: 'FSRCNNX 8', tone: 'HDR · peak 4×', src: '1920×1080', out: '3840×2160', gpuMs: 7.81 }), 50), create: () => {} },
+            backend: 'WebGPU', fp16: true, tier: 'FSRCNNX 8', tone: 'HDR · peak 4×', src: '1920×1080', out: '3840×2160', gpuMs: 7.81,
+            fg: 'Match display Quality (auto) · 24 → 120 fps' }), 50), create: () => {} },
         runtime2: null,
         runtime: { lastError: null, getURL: (p) => p },
       };
     <\/script>`;
-    window.__store = { tier: 'quality', hdrMode: 'off' };
+    window.__store = { tier: 'quality', hdrMode: 'off', fgEnabled: true };
     f.srcdoc = html.replace('<head>', '<head><base href="' + new URL('../popup/', location.href) + '">' + stub);
   });
 </script>

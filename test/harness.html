@@ -25,6 +25,13 @@
       <option value="auto">Auto</option><option value="hdr">HDR output</option><option value="sdr">HDR look</option>
     </select></label>
     <label>Peak <input id="hdrPeak" type="range" min="1.5" max="12" step="0.5"></label>
+    <label><input type="checkbox" id="fgEnabled"> Frame gen</label>
+    <label><select id="fgMultiplier">
+      <option value="2">2×</option><option value="3">3×</option><option value="4">4×</option><option value="display">Match display</option>
+    </select></label>
+    <label><select id="fgQuality">
+      <option value="auto">Auto</option><option value="quality">Quality</option><option value="balanced">Balanced</option><option value="performance">Performance</option>
+    </select></label>
     <label><input type="checkbox" id="compare"> Compare</label>
     <label><input type="checkbox" id="stats"> Stats</label>
   </div>
@@ -36,10 +43,14 @@
   <script src="../src/shaders/hdr.js"></script>
   <script src="../src/shaders/wgsl.js"></script>
   <script src="../src/shaders/glsl.js"></script>
+  <script src="../src/shaders/flow.js"></script>
   <script src="../src/gpu/cnn.js"></script>
+  <script src="../src/gpu/framegen.js"></script>
   <script src="../src/gpu/webgpu.js"></script>
   <script src="../src/gpu/webgl2.js"></script>
   <script src="../src/overlay.js"></script>
+  <script src="../src/pacing.js"></script>
+  <script src="../src/audiosync.js"></script>
   <script src="../src/enhancer.js"></script>
   <script src="../src/content.js"></script>
 </body>

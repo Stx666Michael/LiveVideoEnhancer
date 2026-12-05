@@ -1,7 +1,8 @@
 # Realtime Video Upscaler (Chrome extension)
 
-Upscales web video on the GPU in real time with trained networks (FSRCNNX, Anime4K), and converts SDR video to
-HDR. **Upscale** and **HDR** are independent switches: use either, both, or neither.
+Upscales web video on the GPU in real time with trained networks (FSRCNNX, Anime4K), converts SDR video to HDR, and
+generates in-between frames for smoother motion. **Upscale**, **HDR** and **Frame generation** are independent
+switches: use any combination.
 Plain JavaScript + WGSL/GLSL shaders, no build step, no dependencies.
 
 ## Install
@@ -72,6 +73,46 @@ display), half-frame white area 2.1x, lamp vs. white disc of the same size 3.2x 
 0.96 (0.85 with plain map sampling), frame-to-frame variation of a moving light 0.8%, banding in a bright gradient
 4.6‰ (5.4‰ without debanding).
 
+## Frame generation
+
+Motion-compensated interpolation, like a TV's motion smoothing: 24/30 fps video plays smoothly on 60–240 Hz screens.
+There are no game motion vectors here (as DLSS has), so motion is estimated from the frames themselves. WebGPU only.
+
+| Frames | What you get |
+|---|---|
+| 2× / 3× / 4× | 1 / 2 / 3 generated frames between each pair of real ones (capped by the refresh rate) |
+| Match display | A new frame on every screen refresh: even motion on any screen (24 fps on 60 Hz included) |
+
+| Quality | Motion search | Displayed frame |
+|---|---|---|
+| Auto | Starts at Quality; steps down with GPU load (then the upscaler, then the multiplier) | |
+| Quality | 960×540 working size, both directions, ¼-px | per-pixel choice among nearby vectors, Catmull-Rom fetch |
+| Balanced | 640×360, both directions, sub-pixel | motion at time t chosen by a two-sided match |
+| Performance | 480×270, one direction | inline projection, bilinear fetch |
+
+**Measured** (`test/framegen.html`): scenes drawn at 96 fps; every 4th drawing (24 fps) goes through the real
+pipeline, the drawings in between are the truth. Luma PSNR in dB, mean of t = ¼, ½, ¾:
+
+| | Slow pan | Fast pan (40 px/frame) | Rotating star | Occlusion | Subtitles over pan (subtitle area) | Fade |
+|---|---|---|---|---|---|---|
+| Repeat (no frame generation) | 27.0 | 20.7 | 22.9 | 27.2 | 22.5 (30.9) | 29.1 |
+| Blend (cross-fade) | 28.7 | 22.2 | 24.9 | 28.9 | 24.3 (32.9) | 31.7 |
+| Performance | 41.2 | 36.8 | 37.7 | 46.4 | 34.4 (37.3) | 50.8 |
+| Balanced | **64.3** | 41.9 | 39.6 | 43.7 | 44.5 (41.8) | **52.9** |
+| Quality | 54.0 | **48.1** | **40.0** | 45.6 | **49.0 (42.8)** | 48.4 |
+
+Scene cuts are detected and show the nearest real frame (no blended frame). GPU time on an Apple Silicon Mac,
+1080p source → 4K output: motion search 0.8 / 2.2 / 3.0 ms per *source* frame, each generated frame 0.8 / 0.9 /
+1.9 ms (Performance / Balanced / Quality). Displays that repeat a phase (e.g. 2× on 120 Hz) skip the GPU work.
+
+- **Latency**: the picture is shown about 1.2 source frames late (50 ms at 24 fps), so the next real frame is already
+  there. **Keep audio in sync** (off by default) delays the sound to match through Web Audio, once you have clicked
+  the page; that routing stays until the page reloads, and pages that already route the video's sound themselves
+  are left alone.
+- **Before / after split**: the left half shows the real frames only (no generated frames).
+- The stats overlay shows the multiplier and tier in use, source → shown fps, motion and per-frame GPU time, total
+  GPU load, the delay, starved refreshes and how evenly the frames are spaced.
+
 ## How it works
 
 - A content script finds the largest playing video on the page and puts a click-through `<canvas>` exactly over its
@@ -82,8 +123,21 @@ display), half-frame white area 2.1x, lamp vs. white disc of the same size 3.2x 
 - Networks: `tools/mpv-to-ir.mjs` converts the authors' mpv shaders (kept unchanged in `third_party/`) into JSON;
   `src/gpu/cnn.js` turns each pass into WGSL, pools intermediate textures, and uses half-precision maths where the GPU
   supports it.
-- **WebGPU** first (Metal on macOS, D3D12 on Windows), one shared device per page; **WebGL2** fallback without networks
-  or true HDR. Lost devices and blocked GPU access are retried with backoff; the site's picture shows meanwhile.
+- **WebGPU** first (Metal on macOS, D3D12 on Windows), one shared device per page; **WebGL2** fallback without networks,
+  true HDR or frame generation. Lost devices and blocked GPU access are retried with backoff; the site's picture shows
+  meanwhile.
+- Frame generation (`src/gpu/framegen.js`, shaders in `src/shaders/flow.js`): `final` draws into a ring of 3 history
+  textures (8-bit for SDR, half-float for HDR) instead of the canvas. Per source frame: a luma pyramid of `pre`
+  (luma + high-pass), block motion search coarse to fine (full search on the coarsest level, then candidates from the
+  parent, its neighbours, the previous pair and zero; cost relative to local texture, so low-contrast video matches as
+  well as crisp video), a vector median and forward/backward consistency (occlusion), and a 1×1 summary (cut,
+  duplicate, confidence). Per displayed frame: motion at time t, then a warp of both frames into the canvas.
+  Fragment passes only (no compute or atomics), so Metal and D3D12 behave alike; the search uses `textureGather` and
+  fp16 where available. Its pipelines compile asynchronously; until they're ready the plain path keeps running.
+- Pacing (`src/pacing.js`): `requestVideoFrameCallback` gives each frame's display time and media time; a
+  `requestAnimationFrame` loop maps each refresh to media time (minus the delay), picks the frame pair and phase,
+  never steps back in time, and skips refreshes whose frame is already on screen. The loop stops while paused, hidden,
+  scrolled away or buffering.
 
 ## Limits
 
@@ -91,6 +145,9 @@ display), half-frame white area 2.1x, lamp vs. white disc of the same size 3.2x 
 - Cross-origin video without CORS headers can't be read; the extension skips it (often ads) and resumes after.
 - If a site makes the `<video>` element itself fullscreen, the overlay can't be shown in fullscreen.
 - Upscaling reconstructs edges and removes blur; it can't recover detail that isn't in the source.
+- Frame generation: fine repeating patterns moving fast (railings, grilles) and objects crossing each other can show
+  artifacts; animation drawn on twos keeps its cadence (duplicate frames aren't treated as motion). With audio sync
+  on, a later video on the same page from another site without CORS would play silently until reload.
 
 ## Checking on a Windows PC
 
@@ -99,13 +156,20 @@ display), half-frame white area 2.1x, lamp vs. white disc of the same size 3.2x 
    and the GPU time.
 3. For HDR, turn on *Settings → Display → Use HDR*, calibrate, and set HDR to **Auto**.
 4. On laptops with two GPUs, set Chrome to "High performance" in *Settings → Display → Graphics*.
+5. Frame generation: turn it on with **Match display**, play a 24 fps film. The overlay's *Frame gen* line should show
+   `24 → <refresh rate> fps`, *starved* under ~2% and *GPU busy* under ~60% (Auto steps down above that; on
+   integrated GPUs it typically lands on Balanced or Performance). Then open `test/framegen.html` to get this PC's
+   timings.
 
 ## Development
 
 Serve the folder (`python3 -m http.server 8766`) and open:
 
 - `test/harness.html`: the content script on a generated test video. `?up=quality|anime|fast|performance|off`,
-  `&hdr=auto|hdr|sdr|off`, `&backend=webgl2`, `&compare=0`, `&src=<video url>`.
+  `&hdr=auto|hdr|sdr|off`, `&fg=2|3|4|display`, `&fgq=auto|quality|balanced|performance`, `&fps=24`,
+  `&backend=webgl2`, `&compare=0`, `&src=<video url>`.
+- `test/framegen.html`: the frame generation measurements above. `?tier=balanced` runs one tier, `?notime` skips the
+  timing, `?noauto` only loads the helpers (`__fg.score(scene, tier)` with `__VU.FG_TUNING` changed live, for tuning).
 - `test/quality.html`: the upscaling measurements above. Put six PNG photos in `test/local/0.png`…`5.png` for the
   real-photo scene.
 - `test/hdr.html`: the HDR measurements above (needs an HDR-capable browser and screen).

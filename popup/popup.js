@@ -8,6 +8,18 @@
     fast: 'Edge-adaptive upscaling (AMD FSR 1 style). Light on the GPU.',
     performance: 'Sharpened bicubic. For older or integrated GPUs and battery saving.',
   };
+  const FG_MULT_HINTS = {
+    2: 'One generated frame between each pair of real ones.',
+    3: 'Two generated frames between each pair of real ones.',
+    4: 'Three generated frames between each pair of real ones.',
+    display: 'A new frame on every screen refresh: the smoothest motion on any screen (60, 120, 144 Hz…).',
+  };
+  const FG_Q_HINTS = {
+    auto: 'Starts at Quality and steps down when the GPU is busy.',
+    quality: 'Finest motion search and sharpest warping.',
+    balanced: 'Good motion edges at about half the cost.',
+    performance: 'Lightest; for integrated GPUs and battery.',
+  };
   const PCT = (v) => `${Math.round(v * 100)}%`;
   const FMT = {
     sharpness: PCT, hdrReach: PCT, hdrShaping: PCT, hdrWideColor: PCT, hdrColorLights: PCT, hdrStrength: PCT,
@@ -15,6 +27,8 @@
     hdrPeak: (v) => `${(+v).toFixed(1)}× SDR white`,
   };
   const SLIDERS = Object.keys(FMT);
+  const CHECKS = ['upscaleEnabled', 'hdrEnabled', 'fgEnabled', 'fgAudioSync', 'animeRestore', 'compare', 'stats'];
+  const SELECTS = ['upscaleMode', 'hdrMode', 'maxOutput', 'fgMultiplier', 'fgQuality'];
 
   let s = null;
   let host = null;
@@ -33,12 +47,18 @@
     $('site').checked = !s.disabledSites.includes(host);
     $('site').disabled = !host;
     $('hostName').textContent = host || 'this page';
-    for (const id of ['upscaleEnabled', 'hdrEnabled', 'animeRestore', 'compare', 'stats']) $(id).checked = !!s[id];
-    for (const id of ['upscaleMode', 'hdrMode', 'maxOutput']) $(id).value = s[id];
+    for (const id of CHECKS) $(id).checked = !!s[id];
+    for (const id of SELECTS) $(id).value = s[id];
     for (const id of SLIDERS) { $(id).value = s[id]; $(`${id}V`).textContent = FMT[id](s[id]); }
 
     $('upBody').classList.toggle('off', !s.upscaleEnabled);
     $('hdrBody').classList.toggle('off', !s.hdrEnabled);
+    $('fgBody').classList.toggle('off', !s.fgEnabled);
+    $('fgHint').textContent = `${FG_MULT_HINTS[s.fgMultiplier] || ''} ${FG_Q_HINTS[s.fgQuality] || ''} ` +
+      'The picture is shown about one video frame late.';
+    $('fgAudioHint').textContent = s.fgAudioSync
+      ? 'Delays the sound to match through Web Audio, after you have clicked the page once. Stays routed that way until the page reloads.'
+      : '';
     $('upHint').textContent = UP_HINTS[s.upscaleMode] || '';
     $('restoreRow').classList.toggle('hidden', s.upscaleMode !== 'anime');
 
@@ -60,10 +80,10 @@
       if (e.target.checked) set.delete(host); else set.add(host);
       save({ disabledSites: [...set] });
     });
-    for (const id of ['upscaleEnabled', 'hdrEnabled', 'animeRestore', 'compare', 'stats']) {
+    for (const id of CHECKS) {
       $(id).addEventListener('change', (e) => { save({ [id]: e.target.checked }); render(); });
     }
-    for (const id of ['upscaleMode', 'hdrMode', 'maxOutput']) {
+    for (const id of SELECTS) {
       $(id).addEventListener('change', (e) => { save({ [id]: e.target.value }); render(); });
     }
     for (const id of SLIDERS) {
@@ -90,11 +110,12 @@
         if (st.out) parts.push(`${esc(st.src)} → ${esc(st.out)}`);
         parts.push(`Upscale: ${esc(st.tier || '—')}`);
         parts.push(`${esc(st.tone || '')}${st.gpuMs != null ? ` · GPU ${st.gpuMs.toFixed(2)} ms` : ''}`);
+        if (st.fg) parts.push(`Frame gen: ${esc(st.fg)}`);
         return parts.join('<br>');
       },
       idle: () => 'Video found. It starts once it plays and is at least 320 px wide.',
       disabled: () => 'Turned off for this site.',
-      'nothing-on': () => 'Upscale and HDR are both off.',
+      'nothing-on': () => 'Upscale, HDR and frame generation are all off.',
       drm: () => { el.classList.add('warn'); return '<b>DRM-protected video.</b> The browser does not let extensions read its frames.'; },
       recovering: () => { el.classList.add('warn'); return `<b>Waiting for the GPU</b> (attempt ${st.attempt || 1}). Retrying automatically; the normal picture shows meanwhile.`; },
       'cross-origin': () => { el.classList.add('warn'); return '<b>This video comes from another site</b> that doesn’t allow reading its frames (often an ad). Upscaling resumes with the next video.'; },

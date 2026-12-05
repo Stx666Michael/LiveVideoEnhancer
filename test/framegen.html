@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Frame generation measurements</title>
+  <style>
+    body { margin: 16px; background: #111; color: #ddd; font: 13px system-ui, sans-serif; }
+    h2 { font-size: 14px; margin: 18px 0 4px; }
+    table { border-collapse: collapse; margin: 4px 0 12px; }
+    th, td { padding: 3px 10px; border-bottom: 1px solid #333; text-align: right; font-variant-numeric: tabular-nums; }
+    th:first-child, td:first-child { text-align: left; }
+    td.best { color: #7f7; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <h1 style="font-size:16px">Frame generation: luma PSNR (dB) of generated frames against the true in-between frames</h1>
+  <p>Scenes are drawn at 4× their 24 fps rate; every 4th drawing goes through the real pipeline (upscale and HDR off).
+    Higher is better. <i>Repeat</i> is what you see without frame generation. <code>?tier=balanced</code> runs one tier,
+    <code>?notime</code> skips the timing.</p>
+  <div id="out">Running…</div>
+  <script src="../src/settings.js"></script>
+  <script>window.__VU.assetBase = '../'; window.__VU.fgDebug = true;</script>
+  <script src="../src/shaders/hdr.js"></script>
+  <script src="../src/shaders/wgsl.js"></script>
+  <script src="../src/shaders/flow.js"></script>
+  <script src="../src/gpu/cnn.js"></script>
+  <script src="../src/gpu/framegen.js"></script>
+  <script src="../src/gpu/webgpu.js"></script>
+  <script src="framegen.js"></script>
+</body>
+</html>

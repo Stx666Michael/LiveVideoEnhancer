@@ -73,8 +73,8 @@
       state = vids.length ? 'disabled' : 'none';
       return;
     }
-    if (!settings.upscaleEnabled && !settings.hdrEnabled) {
-      // Both switches off: leave the site's own picture alone.
+    if (!settings.upscaleEnabled && !settings.hdrEnabled && !settings.fgEnabled) {
+      // All switches off: leave the site's own picture alone.
       stop();
       state = vids.length ? 'nothing-on' : 'none';
       return;
@@ -146,6 +146,8 @@
       schedule();
     }, true);
   }
+  // Seeking: frame generation's history is from the old position.
+  document.addEventListener('seeking', (e) => { if (enh && e.target === enh.video) enh.onSeek(); }, true);
   document.addEventListener('encrypted', (e) => {
     if (e.target instanceof HTMLVideoElement) { markBad(e.target, 'drm'); schedule(0); }
   }, true);

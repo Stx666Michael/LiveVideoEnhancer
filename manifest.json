@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Realtime Video Upscaler",
-  "version": "0.2.0",
-  "description": "Upscales web video in real time with trained networks (FSRCNNX, Anime4K) and converts SDR to HDR, on the GPU.",
+  "version": "0.3.0",
+  "description": "Upscales web video in real time with trained networks (FSRCNNX, Anime4K), converts SDR to HDR, and generates in-between frames, on the GPU.",
   "permissions": ["storage", "activeTab"],
   "action": {
     "default_title": "Video Upscaler",
@@ -18,10 +18,14 @@
         "src/shaders/hdr.js",
         "src/shaders/wgsl.js",
         "src/shaders/glsl.js",
+        "src/shaders/flow.js",
         "src/gpu/cnn.js",
+        "src/gpu/framegen.js",
         "src/gpu/webgpu.js",
         "src/gpu/webgl2.js",
         "src/overlay.js",
+        "src/pacing.js",
+        "src/audiosync.js",
         "src/enhancer.js",
         "src/content.js"
       ]

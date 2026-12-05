@@ -25,6 +25,11 @@
     hdrColorLights: 0.5,   // coloured lights brighten like white ones
     hdrStrength: 0.5,      // HDR look strength (SDR screens)
     displayPeak: 0,        // calibrated display maximum, x SDR white (0 = not calibrated)
+    // Frame generation (independent of the other two; WebGPU only)
+    fgEnabled: false,
+    fgMultiplier: 'display', // '2' | '3' | '4' | 'display' (a new frame every refresh)
+    fgQuality: 'auto',     // auto | quality | balanced | performance
+    fgAudioSync: false,    // delay the sound to match (Web Audio)
     // Shared
     compare: false,
     stats: false,

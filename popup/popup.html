@@ -71,6 +71,31 @@
   </section>
 
   <section>
+    <div class="head"><h2>Frame generation</h2><label class="switch small"><input type="checkbox" id="fgEnabled"><span></span></label></div>
+    <div id="fgBody">
+      <label class="row"><span>Frames</span>
+        <select id="fgMultiplier">
+          <option value="2">2×</option>
+          <option value="3">3×</option>
+          <option value="4">4×</option>
+          <option value="display">Match display</option>
+        </select>
+      </label>
+      <label class="row"><span>Quality</span>
+        <select id="fgQuality">
+          <option value="auto">Auto (adapts to GPU)</option>
+          <option value="quality">Quality</option>
+          <option value="balanced">Balanced</option>
+          <option value="performance">Performance</option>
+        </select>
+      </label>
+      <p class="hint" id="fgHint"></p>
+      <label class="row"><span>Keep audio in sync</span><input type="checkbox" id="fgAudioSync"></label>
+      <p class="hint" id="fgAudioHint"></p>
+    </div>
+  </section>
+
+  <section>
     <label class="row"><span>Before / after split</span><input type="checkbox" id="compare"></label>
     <label class="row"><span>Stats overlay</span><input type="checkbox" id="stats"></label>
   </section>

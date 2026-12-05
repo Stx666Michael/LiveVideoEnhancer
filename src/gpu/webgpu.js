@@ -2,7 +2,9 @@
 // Zero-copy video import (importExternalTexture), trained upscaling networks
 // (src/gpu/cnn.js), HDR analysis (src/shaders/hdr.js), GPU timing via
 // 'timestamp-query', and true HDR output through an extended-range
-// rgba16float canvas.
+// rgba16float canvas. Optional frame generation (src/gpu/framegen.js): the
+// final pass then draws into a history texture and present() makes the
+// displayed frames.
 //
 // Per frame, each block runs only if its switch needs it:
 //   pre  ->  [HDR analysis: ana1..4, scene]  ->  [upscale: network
@@ -119,10 +121,13 @@
       this.dummy = this.makeTex('dummy', 1, 1);
 
       if (this.ts) {
-        this.qs = device.createQuerySet({ type: 'timestamp', count: 2 });
-        this.qResolve = device.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
-        this.qRead = [0, 1, 2].map(() => device.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }));
+        this.qs = device.createQuerySet({ type: 'timestamp', count: 3 });
+        this.qResolve = device.createBuffer({ size: 24, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+        this.qRead = [0, 1, 2].map(() => device.createBuffer({ size: 24, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }));
       }
+      this.fg = VU.FrameGen ? new VU.FrameGen(this) : null;
+      this.fgLive = false;     // the last frame went to frame-generation history
+      this.flowMs = null;
 
       this.supportsHdr = this.probeHdr();
       this.hdrOut = null;
@@ -152,9 +157,11 @@
         : { device: this.device, format: this.preferred, colorSpace: 'srgb', alphaMode: 'opaque' });
     }
 
-    pipeline(kind, tier) {
+    // fmt: target format of the final pass (the canvas's, or frame-generation
+    // history's).
+    pipeline(kind, tier, fmt = this.format) {
       const hdr = kind === 'final' && this.hdrOut;
-      const key = `${kind}|${tier}|${hdr ? 1 : 0}|${kind === 'final' ? this.format : ''}`;
+      const key = `${kind}|${tier}|${hdr ? 1 : 0}|${kind === 'final' ? fmt : ''}`;
       let p = this.pipes.get(key);
       if (p) return p;
       const gen = VU.WGSL[kind] || VU.HDR[kind];
@@ -169,7 +176,7 @@
         label: key,
         layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.bgl[kind]] }),
         vertex: { module, entryPoint: 'vs' },
-        fragment: { module, entryPoint: 'fs', targets: [{ format: kind === 'final' ? this.format : 'rgba16float' }] },
+        fragment: { module, entryPoint: 'fs', targets: [{ format: kind === 'final' ? fmt : 'rgba16float' }] },
         primitive: { topology: 'triangle-list' },
       });
       this.pipes.set(key, p);
@@ -240,7 +247,8 @@
     // source: <video> or VideoFrame.
     // o: { up: 'off'|'perf'|'easu'|'easuQ'|'easuA'|'cnn', net, netFallback, sharp,
     //      tone: 0 none | 1 HDR look | 2 HDR, peak, headroom, reach, shaping, boost,
-    //      wide, lights, strength, compare, outW, outH }
+    //      wide, lights, strength, compare, outW, outH,
+    //      fg: { tier, m (media time), maxGap } for frame generation }
     render(source, o) {
       if (this.lost) throw new Error('WebGPU device lost');
       const sw = source.videoWidth ?? source.displayWidth;
@@ -328,6 +336,18 @@
         main = up; mainW = o.outW; mainH = o.outH;
       }
 
+      // Frame generation: draw into history instead of the canvas, once its
+      // pipelines are compiled (until then, straight to the canvas as usual).
+      const fgOn = !!(o.fg && this.fg && !o.debugTarget && this.fg.ensure(o.fg.tier, this.format));
+      if (!fgOn && this.fg?.active && (!o.fg || this.fg.tier !== o.fg.tier)) this.fg.release();
+      this.fgLive = fgOn;
+      let finalFmt = this.format, histTex = null;
+      if (fgOn) {
+        finalFmt = this.hdrOut ? 'rgba16float' : 'rgba8unorm';
+        this.fg.configure(o.fg.tier, sw, sh, o.outW, o.outH, finalFmt);
+        histTex = this.fg.beginFrame(o.fg.m);
+      }
+
       const lum = useAna ? sizes[1] : [1, 1];
       this.packParams(this.u, { ...o, sharp: method === 'off' ? 0 : o.sharp }, sw, sh, mainW, mainH, lum);
       if (o.debug?.noDeband) this.u[10] = 0;
@@ -341,13 +361,19 @@
         useAna ? T.ana3 : D, useAna ? T.ana4 : D, useAna ? T[`scene${cur}`] : D, ub,
       ]);
       // o.debugTarget (tests): render into a texture instead of the canvas.
-      const finalView = o.debugTarget ? o.debugTarget.createView() : this.ctx.getCurrentTexture().createView();
-      this.pass(enc, this.pipeline('final', finalTier), fbg, finalView,
+      const finalView = o.debugTarget ? o.debugTarget.createView()
+        : histTex ? histTex.vuView : this.ctx.getCurrentTexture().createView();
+      this.pass(enc, this.pipeline('final', finalTier, finalFmt), fbg, finalView,
         readback ? { endOfPassWriteIndex: 1 } : null);
+      if (fgOn) {
+        this.fg.encodeSource(enc, pre, sw, sh, o.fg.maxGap ?? 0.2,
+          readback ? { querySet: this.qs, endOfPassWriteIndex: 2 } : null);
+      }
 
+      const nq = fgOn ? 3 : 2;
       if (readback) {
-        enc.resolveQuerySet(this.qs, 0, 2, this.qResolve, 0);
-        enc.copyBufferToBuffer(this.qResolve, 0, readback, 0, 16);
+        enc.resolveQuerySet(this.qs, 0, nq, this.qResolve, 0);
+        enc.copyBufferToBuffer(this.qResolve, 0, readback, 0, nq * 8);
       }
       dev.queue.submit([enc.finish()]);
 
@@ -355,15 +381,34 @@
         readback.mapAsync(GPUMapMode.READ).then(() => {
           const t = new BigUint64Array(readback.getMappedRange());
           const ms = Number(t[1] - t[0]) / 1e6;
+          const fms = nq === 3 ? Number(t[2] - t[1]) / 1e6 : null;
           readback.unmap();
           if (ms > 0 && ms < 1000) this.gpuMs = this.gpuMs == null ? ms : this.gpuMs * 0.9 + ms * 0.1;
+          if (fms != null && fms >= 0 && fms < 1000) this.flowMs = this.flowMs == null ? fms : this.flowMs * 0.9 + fms * 0.1;
         }).catch(() => {});
       }
+    }
+
+    // Frame generation: shows the frame between history frames seqA and seqB
+    // at phase t (0..1). opts: { compare, view (tests) }.
+    present(seqA, seqB, t, opts = {}) {
+      if (this.lost) throw new Error('WebGPU device lost');
+      if (!this.fgLive) return false;
+      const view = opts.view || this.ctx.getCurrentTexture().createView();
+      return this.fg.present(view, opts.format || this.format, seqA, seqB, t, opts);
+    }
+
+    // Stop frame generation and free its memory.
+    stopFrameGen() {
+      this.fgLive = false;
+      if (this.fg?.active) this.fg.release();
+      this.flowMs = null;
     }
 
     // Frees this overlay's resources only; the shared device stays alive.
     destroy() {
       this.destroyed = true;
+      this.fg?.destroy();
       this.shared.listeners.delete(this.lostListener);
       try { this.ctx.unconfigure(); } catch {}
       for (const t of Object.values(this.tex)) t.destroy();

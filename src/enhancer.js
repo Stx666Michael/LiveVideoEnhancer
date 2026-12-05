@@ -1,6 +1,8 @@
 // One Enhancer drives one <video>: picks a GPU backend, renders once per new
 // video frame (requestVideoFrameCallback), adapts the Auto tier to measured
-// cost, and shows the optional stats HUD.
+// cost, and shows the optional stats HUD. With frame generation on, each
+// video frame is rendered into history and a requestAnimationFrame loop
+// shows generated frames in between (src/pacing.js picks which).
 (() => {
   const VU = (globalThis.__VU ||= {});
   // Upscale ladders, best first. Auto steps down by measured cost.
@@ -18,6 +20,13 @@
   };
   const METHOD_NAMES = { off: 'Off', perf: 'Performance', easu: 'Fast (EASU)', easuQ: 'EASU + cleanup', easuA: 'EASU anime' };
   const TONE_NAMES = ['SDR', 'HDR look', 'HDR'];
+  // Frame generation: tier indices into VU.FG_TIERS (0 Performance,
+  // 1 Balanced, 2 Quality). Auto steps down this ladder.
+  const FG_LADDER = [2, 1, 0];
+  const FG_FIXED = { performance: 0, balanced: 1, quality: 2 };
+  const MULTS = [2, 3, 4, Infinity];
+  const multIndex = (v) => (v === 'display' ? 3 : Math.max(0, MULTS.indexOf(+v)));
+  const multLabel = (m) => (m === Infinity ? 'Match display' : `${m}×`);
   // Ladder step to start the next video on this page at.
   VU.lastStep ||= {};
 
@@ -54,6 +63,20 @@
       this.info = null;
       this.hudAt = 0;
       this.onFrame = this.onFrame.bind(this);
+      // Frame generation.
+      this.pacer = VU.Pacer ? new VU.Pacer() : null;
+      this.raf = 0;
+      this.onRaf = this.onRaf.bind(this);
+      this.lastFrameAt = 0;
+      this.fgStep = null;        // index into FG_LADDER (Auto)
+      this.fgFloor = 0;
+      this.fgFloorUntil = 0;
+      this.fgCap = null;         // Auto's multiplier cap (index into MULTS), null = none
+      this.fgCapUntil = 0;
+      this.fgStats = null;
+      this.fgLoad = null;
+      this.audioState = null;
+      this.audioBusy = false;
     }
 
     get state() {
@@ -222,10 +245,19 @@
         reach: +s.hdrReach, shaping: +s.hdrShaping, boost: +s.hdrColorBoost,
         wide: +s.hdrWideColor, lights: +s.hdrColorLights, strength: +s.hdrStrength,
         compare: !!s.compare, outW: g.outW, outH: g.outH,
+        fg: s.fgEnabled && this.backend.fg && this.pacer ? {
+          tier: this.fgTierFor(s),
+          m: this.lastMedia ?? this.video.currentTime,
+          maxGap: 3.5 / Math.max(1, this.videoFps),
+        } : null,
       };
       this.busy = true;
       try {
         await this.backend.render(this.video, o);
+        if (this.backend.fgLive) {
+          if (this.video.paused) this.presentNewest();
+          else this.startLoop();
+        }
         this.errors = 0;
         this.info = o;
         this.win.frames++;
@@ -251,6 +283,12 @@
     onFrame(now, meta) {
       if (!this.alive) return;
       this.video.requestVideoFrameCallback(this.onFrame);
+      // A jump in media time (seek, loop, source switch): start frame
+      // generation's history over.
+      if (this.lastMedia != null &&
+        (meta.mediaTime < this.lastMedia - 1e-3 || meta.mediaTime > this.lastMedia + 4 / Math.max(1, this.videoFps))) {
+        this.onSeek();
+      }
       if (this.lastPresented != null) {
         const gap = meta.presentedFrames - this.lastPresented - 1;
         if (gap > 0 && gap < 30) this.win.missed += gap;
@@ -261,6 +299,8 @@
       }
       this.lastPresented = meta.presentedFrames;
       this.lastMedia = meta.mediaTime;
+      this.lastFrameAt = now;
+      this.pacer?.onVideoFrame(meta, this.video.playbackRate || 1, this.videoFps);
       this.draw();
       this.evalAuto(now);
       this.updateHud(now);
@@ -279,6 +319,12 @@
         this.lastDropped = q.droppedVideoFrames;
       }
       this.win = { start: now, frames: 0, missed: 0 };
+      const ps = this.pacer?.takeStats();
+      if (ps) {
+        const secs = (now - w.start) / 1000;
+        this.fgStats = { pps: ps.presents / secs, starve: ps.ticks ? ps.starved / ps.ticks : 0, jitter: ps.jitter };
+      }
+      this.updateAudio();
       // Throttled/background periods (hidden tab, occluded window) deliver
       // frames in bursts and report everything as dropped: not our GPU cost.
       const perSec = (w.frames * 1000) / (now - w.start);
@@ -286,6 +332,7 @@
       const miss = (w.missed + dropped) / Math.max(1, w.frames + w.missed + dropped);
       this.missRatio = miss;
       const s = this.getSettings();
+      if (this.backend?.fgLive) { this.evalAutoFg(now, s, miss, this.fgStats || {}); return; }
       const L = this.ladder(s);
       if (!s.upscaleEnabled || L.length < 2) return;
 
@@ -321,6 +368,177 @@
       }
     }
 
+    // ---------- frame generation ----------
+    fgTierFor(s) {
+      if (s.fgQuality in FG_FIXED) return FG_FIXED[s.fgQuality];
+      if (this.fgStep == null) this.fgStep = Math.min(VU.lastFgStep ?? 0, FG_LADDER.length - 1);
+      return FG_LADDER[this.fgStep];
+    }
+
+    // Multiplier in use: the one asked for, unless Auto had to cap it.
+    multFor(s) {
+      const req = multIndex(s.fgMultiplier);
+      return MULTS[this.fgCap != null ? Math.min(req, this.fgCap) : req];
+    }
+
+    startLoop() {
+      if (!this.raf && this.alive) this.raf = requestAnimationFrame(this.onRaf);
+    }
+
+    stopLoop() {
+      if (this.raf) cancelAnimationFrame(this.raf);
+      this.raf = 0;
+    }
+
+    onRaf(ts) {
+      this.raf = 0;
+      const b = this.backend;
+      if (!this.alive || !b?.fgLive) return;
+      if (this.video.paused || this.video.ended) { this.presentNewest(); return; }
+      // Hidden, scrolled away, or no new video frame for a second (buffering):
+      // stop; the next video frame (onFrame -> draw) restarts the loop.
+      if (!this.overlay.visible || document.hidden || performance.now() - this.lastFrameAt > 1000) return;
+      this.raf = requestAnimationFrame(this.onRaf);
+      this.pacer.tick(ts);
+      const s = this.getSettings();
+      const p = this.pacer.pick(ts, b.fg.frames, this.videoFps, this.video.playbackRate || 1, this.multFor(s));
+      if (p) this.present(p.a, p.b, p.t, s);
+    }
+
+    present(a, bSeq, t, s = this.getSettings()) {
+      try {
+        this.backend.present(a, bSeq, t, { compare: !!s.compare });
+      } catch (e) {
+        if (++this.errors >= 3) {
+          console.warn('[VU] repeated present errors, recovering:', e);
+          this.recover(new Error(`repeated render errors: ${e?.message || e}`));
+        }
+      }
+    }
+
+    presentNewest() {
+      const fr = this.backend?.fg?.frames;
+      if (!fr?.length) return;
+      const n = fr[fr.length - 1];
+      this.present(n.seq, n.seq, 0);
+      this.pacer?.forget();
+    }
+
+    onSeek() {
+      this.backend?.fg?.reset();
+      this.pacer?.reset();
+    }
+
+    // Opt-in audio delay matching the picture's (Web Audio).
+    updateAudio() {
+      if (!VU.AudioSync) return;
+      const s = this.getSettings();
+      const want = !!(s.fgEnabled && s.fgAudioSync && this.backend?.fgLive);
+      if (want && !this.audioBusy && this.audioState !== 'on') {
+        this.audioBusy = true;
+        VU.AudioSync.attach(this.video).then((r) => { this.audioState = r; }).finally(() => { this.audioBusy = false; });
+      }
+      const sec = want ? this.pacer.delayMs(this.videoFps, this.video.playbackRate || 1) / 1000 : 0;
+      VU.AudioSync.setDelay(this.video, sec);
+    }
+
+    // Auto with frame generation on: decides on total GPU load per second
+    // (source frames + generated frames). When slow, steps down whichever of
+    // frame generation / upscaling costs more; when neither can go lower,
+    // caps the multiplier.
+    evalAutoFg(now, s, miss, st) {
+      const b = this.backend, fps = this.videoFps;
+      const L = this.ladder(s);
+      const upCan = s.upscaleEnabled && L.length > 1 && this.step < L.length - 1;
+      const fgAuto = !(s.fgQuality in FG_FIXED);
+      const fgCan = fgAuto && this.fgStep < FG_LADDER.length - 1;
+      const req = multIndex(s.fgMultiplier);
+      const cur = this.fgCap != null ? Math.min(this.fgCap, req) : req;
+      let load = null, costUp = 0, costFg = 0;
+      if (b.gpuMs != null) {
+        costUp = b.gpuMs * fps;
+        costFg = (b.flowMs || 0) * fps + (b.fg?.presentMs || 0) * (st.pps || 0);
+        load = (costUp + costFg) / 1000;
+      }
+      this.fgLoad = load;
+      const starve = st.starve || 0;
+      const slow = load != null ? load > 0.6 : (miss > 0.05 || starve > 0.05);
+      const roomy = load != null ? load < 0.25 : (miss < 0.01 && starve < 0.005);
+      if (slow) {
+        this.calm = 0;
+        if (now - this.lastSwitch <= 3000) return;
+        if (fgCan && (costFg >= costUp || !upCan)) {
+          this.fgStep++;
+          this.fgFloor = this.fgStep;
+          this.fgFloorUntil = now + 60000;
+          VU.lastFgStep = this.fgStep;
+        } else if (upCan) {
+          this.step++;
+          this.floor = this.step;
+          this.floorUntil = now + 60000;
+          VU.lastStep[s.upscaleMode] = this.step;
+        } else if (cur > 0) {
+          this.fgCap = cur - 1;
+          this.fgCapUntil = now + 60000;
+        } else {
+          return;
+        }
+        this.lastSwitch = now;
+      } else if (roomy) {
+        if (++this.calm < 5) return;
+        this.calm = 0;
+        if (this.fgCap != null && now > this.fgCapUntil) {
+          this.fgCap = this.fgCap + 1 >= req ? null : this.fgCap + 1;
+        } else if (s.upscaleEnabled && this.step > (now < this.floorUntil ? this.floor : 0)) {
+          this.step--;
+          VU.lastStep[s.upscaleMode] = this.step;
+        } else if (fgAuto && this.fgStep > (now < this.fgFloorUntil ? this.fgFloor : 0)) {
+          this.fgStep--;
+          VU.lastFgStep = this.fgStep;
+        } else {
+          return;
+        }
+        this.lastSwitch = now;
+      } else {
+        this.calm = 0;
+      }
+    }
+
+    // Short frame-generation summary (popup) and the HUD lines.
+    fgLabel(long) {
+      const s = this.getSettings();
+      if (!s.fgEnabled) return null;
+      const b = this.backend;
+      if (!b) return null;
+      if (!b.fg) return 'needs WebGPU (running on WebGL2)';
+      if (b.fg.failed) return 'unavailable (shader error, see console)';
+      if (!b.fgLive) return 'preparing…';
+      const fps = this.videoFps;
+      const want = MULTS[multIndex(s.fgMultiplier)];
+      const m = this.multFor(s);
+      const tier = VU.FG_TIERS[b.fg.tier].name + (s.fgQuality in FG_FIXED ? '' : ' (auto)');
+      const st = this.fgStats;
+      const out = st ? Math.round(st.pps) : Math.round(fps * this.pacer.effective(m, fps));
+      const head = `${multLabel(want)}${m !== want ? ` → ${multLabel(m)} (GPU)` : ''} ${tier} · ${fps.toFixed(0)} → ${out} fps`;
+      if (!long) return head;
+      const ms = [];
+      if (b.flowMs != null) ms.push(`flow ${b.flowMs.toFixed(2)} ms`);
+      if (b.fg.presentMs != null) ms.push(`present ${b.fg.presentMs.toFixed(2)} ms`);
+      if (this.fgLoad != null) ms.push(`GPU busy ${(this.fgLoad * 100).toFixed(0)}%`);
+      const d = this.pacer.delayMs(fps, this.video.playbackRate || 1);
+      let audio = '';
+      if (s.fgAudioSync) {
+        audio = this.audioState === 'on' ? ' · audio synced'
+          : this.audioState === 'waiting' || !this.audioState ? ' · audio sync: click the page once'
+          : ` · audio sync off: ${this.audioState}`;
+      }
+      return [
+        `Frame gen ${head} @ ${this.pacer.refreshHz.toFixed(0)} Hz`,
+        `${ms.join(' · ')}${ms.length ? ' · ' : ''}delay ${d.toFixed(0)} ms${audio}`,
+        st ? `starved ${(st.starve * 100).toFixed(1)}% · frame spacing ±${(st.jitter * 100).toFixed(0)}%` : null,
+      ].filter(Boolean).join('\n');
+    }
+
     updateHud(now, force) {
       const s = this.getSettings();
       if (!s.stats || !this.backend) { this.overlay.setHud(null); return; }
@@ -335,6 +553,8 @@
         `${this.toneLabel()}${VU.hdrScreen() ? ' · HDR screen' : ''}`,
         `${b.gpuMs != null ? `GPU ${b.gpuMs.toFixed(2)} ms · ` : ''}${this.videoFps.toFixed(0)} fps · missed ${(this.missRatio * 100).toFixed(1)}%`,
       ];
+      const fg = this.fgLabel(true);
+      if (fg) lines.push(fg.startsWith('Frame gen ') ? fg : `Frame gen: ${fg}`);
       this.overlay.setHud(lines.join('\n'));
     }
 
@@ -373,11 +593,14 @@
         out: o ? `${o.outW}×${o.outH}` : null,
         gpuMs: this.backend?.gpuMs ?? null,
         hdrCapable: !!this.backend?.supportsHdr,
+        fg: this.fgLabel(false),
       };
     }
 
     destroy() {
       this.alive = false;
+      this.stopLoop();
+      VU.AudioSync?.setDelay(this.video, 0);
       this.backend?.destroy();
       this.backend = null;
       this.overlay.destroy();
