@@ -1,8 +1,8 @@
-# Realtime Video Upscaler (Chrome extension)
+# Live Video Enhancer (Chrome extension)
 
-Upscales web video on the GPU in real time with trained networks (FSRCNNX, Anime4K), converts SDR video to HDR, and
-generates in-between frames for smoother motion. **Upscale**, **HDR** and **Frame generation** are independent
-switches: use any combination.
+Enhances web video live, on your GPU: upscales it with trained networks (FSRCNNX, Anime4K), converts SDR video to
+HDR, and generates in-between frames for smoother motion. **Upscale**, **HDR** and **Frame generation** are
+independent switches: use any combination.
 Plain JavaScript + WGSL/GLSL shaders, no build step, no dependencies.
 
 ## Install

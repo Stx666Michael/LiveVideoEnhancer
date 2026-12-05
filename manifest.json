@@ -1,11 +1,11 @@
 {
   "manifest_version": 3,
-  "name": "Realtime Video Upscaler",
-  "version": "0.3.0",
-  "description": "Upscales web video in real time with trained networks (FSRCNNX, Anime4K), converts SDR to HDR, and generates in-between frames, on the GPU.",
+  "name": "Live Video Enhancer",
+  "version": "0.3.1",
+  "description": "Enhances web video live on your GPU: trained-network upscaling (FSRCNNX, Anime4K), SDR-to-HDR, and frame generation.",
   "permissions": ["storage", "activeTab"],
   "action": {
-    "default_title": "Video Upscaler",
+    "default_title": "Live Video Enhancer",
     "default_popup": "popup/popup.html"
   },
   "content_scripts": [
