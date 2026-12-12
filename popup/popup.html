@@ -45,6 +45,13 @@
   <section>
     <div class="head"><h2>HDR</h2><label class="switch small"><input type="checkbox" id="hdrEnabled"><span></span></label></div>
     <div id="hdrBody">
+      <label class="row" id="engineRow"><span>Engine</span>
+        <select id="hdrEngine">
+          <option value="neural">Neural</option>
+          <option value="classic">Classic</option>
+        </select>
+      </label>
+      <details class="more" data-more="hdr"><summary>More settings</summary>
       <label class="row"><span>Mode</span>
         <select id="hdrMode">
           <option value="auto">Auto</option>
@@ -52,20 +59,21 @@
           <option value="sdr">HDR look (any screen)</option>
         </select>
       </label>
-      <details class="more" data-more="hdr"><summary>More settings</summary>
       <p class="hint" id="hdrHint"></p>
       <div id="hdrOutRows">
         <label class="row col"><span>Peak brightness <output id="hdrPeakV"></output></span>
           <input type="range" id="hdrPeak" min="1.5" max="12" step="0.5"></label>
-        <label class="row col"><span>Reach <output id="hdrReachV"></output></span>
+        <label class="row col" id="neuralRow"><span>Strength <output id="hdrNeuralStrengthV"></output></span>
+          <input type="range" id="hdrNeuralStrength" min="0" max="1" step="0.05"></label>
+        <label class="row col classic-only"><span>Reach <output id="hdrReachV"></output></span>
           <input type="range" id="hdrReach" min="0" max="1" step="0.05"></label>
-        <label class="row col"><span>Highlight shaping <output id="hdrShapingV"></output></span>
+        <label class="row col classic-only"><span>Highlight shaping <output id="hdrShapingV"></output></span>
           <input type="range" id="hdrShaping" min="0" max="1" step="0.05"></label>
         <label class="row col"><span>Colour boost <output id="hdrColorBoostV"></output></span>
           <input type="range" id="hdrColorBoost" min="0" max="0.5" step="0.01"></label>
         <label class="row col"><span>Wide colour <output id="hdrWideColorV"></output></span>
           <input type="range" id="hdrWideColor" min="0" max="1" step="0.05"></label>
-        <label class="row col"><span>Coloured lights <output id="hdrColorLightsV"></output></span>
+        <label class="row col classic-only"><span>Coloured lights <output id="hdrColorLightsV"></output></span>
           <input type="range" id="hdrColorLights" min="0" max="1" step="0.05"></label>
         <div class="row"><span>Display: <b id="calibV"></b></span><button id="calibrate" type="button">Calibrate</button></div>
       </div>

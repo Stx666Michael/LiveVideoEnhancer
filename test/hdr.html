@@ -12,13 +12,16 @@
 </head>
 <body>
   <h1 style="font-size:16px">SDR → HDR: measured output (linear, 1.0 = SDR white)</h1>
+  <p>Classic engine; <code>?engine=neural</code> for the neural one.</p>
   <div id="out">Running…</div>
   <script src="../src/settings.js"></script>
   <script>window.__VU.assetBase = '../';</script>
   <script src="../src/shaders/hdr.js"></script>
+  <script src="../src/shaders/itm.js"></script>
   <script src="../src/shaders/wgsl.js"></script>
   <script src="../src/shaders/flow.js"></script>
   <script src="../src/gpu/cnn.js"></script>
+  <script src="../src/gpu/itm.js"></script>
   <script src="../src/gpu/framegen.js"></script>
   <script src="../src/gpu/webgpu.js"></script>
   <script src="hdr.js"></script>

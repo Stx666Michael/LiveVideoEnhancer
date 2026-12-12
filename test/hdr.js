@@ -1,14 +1,18 @@
 // Measures the SDR->HDR stage on generated scenes. See hdr.html.
+// ?engine=neural measures the neural engine (src/gpu/itm.js) instead.
 (async () => {
   const VU = globalThis.__VU;
+  const engine = new URLSearchParams(location.search).get('engine') === 'neural' ? 'neural' : 'classic';
   const W = 960, H = 540;
   const cv = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
   const out = cv(W, H);
   const b = await VU.WebGPUBackend.create(out);
   if (!b.supportsHdr) throw new Error('This browser/screen has no extended-range canvas: true HDR cannot be measured here.');
+  if (engine === 'neural') await b.itm.whenReady();
+  document.querySelector('h1').textContent += ` · ${engine} engine`;
   const dev = b.device;
   const target = dev.createTexture({ size: [W, H], format: 'rgba16float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
-  const base = { up: 'off', sharp: 0, tone: 2, peak: 4, headroom: 4, reach: 0.5, shaping: 0.5, boost: 0.15, wide: 0.5, lights: 0.5, strength: 0.5, compare: false, outW: W, outH: H, debugTarget: target };
+  const base = { up: 'off', sharp: 0, tone: 2, peak: 4, headroom: 4, reach: 0.5, shaping: 0.5, boost: 0.15, wide: 0.5, lights: 0.5, strength: 0.5, compare: false, outW: W, outH: H, debugTarget: target, engine };
 
   const half = (h) => {
     const s = h & 0x8000 ? -1 : 1, e = (h >> 10) & 0x1f, m = h & 0x3ff;
@@ -144,6 +148,7 @@
   let html = '<table><tr><th>Check</th><th>Measured</th><th>Target</th><th></th></tr>';
   for (const r of rows) html += `<tr><td>${r.name}</td><td>${r.value}</td><td>${r.note}</td><td class="${r.ok ? 'pass' : 'fail'}">${r.ok ? 'ok' : 'FAIL'}</td></tr>`;
   document.getElementById('out').innerHTML = html + '</table>';
+  if (engine === 'neural' && b.hdrEngine !== 'neural') throw new Error('the neural engine did not run');
   window.__rows = rows;
   window.__done = true;
 })().catch((e) => { document.getElementById('out').textContent = 'Error: ' + e.message; window.__error = e.message; console.error(e); });

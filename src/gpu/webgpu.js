@@ -7,8 +7,9 @@
 // displayed frames.
 //
 // Per frame, each block runs only if its switch needs it:
-//   pre  ->  [HDR analysis: ana1..4, scene]  ->  [upscale: network
-//   (+ EASU to the final size) or EASU]  ->  final (sharpen, deband, HDR/look).
+//   pre  ->  [HDR analysis: ana1..4, scene | neural HDR: thumbnail + grid
+//   network, <= 30 Hz]  ->  [upscale: network (+ EASU to the final size) or
+//   EASU]  ->  final (sharpen, deband, HDR/look).
 (() => {
   const VU = (globalThis.__VU ||= {});
 
@@ -22,7 +23,8 @@
     if (!navigator.gpu) throw new Error('WebGPU not available');
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
     if (!adapter) throw new Error('No WebGPU adapter (Chrome may be blocking GPU access for this page)');
-    const requiredFeatures = ['shader-f16', 'timestamp-query'].filter((f) => adapter.features.has(f));
+    // float32-filterable: the neural HDR grid is sampled with hardware filtering.
+    const requiredFeatures = ['shader-f16', 'timestamp-query', 'float32-filterable'].filter((f) => adapter.features.has(f));
     const device = await adapter.requestDevice({ requiredFeatures });
     const s = { device, lost: false, listeners: new Set(), pipes: new Map() };
     device.lost.then((info) => {
@@ -49,6 +51,9 @@
       down: bgl([samp(0), tex(1)]),
       scene: bgl([tex(0), tex(1), buf(2)]),
       final: bgl([samp(0), tex(1), tex(2), tex(3), tex(4), tex(5), tex(6), tex(7), buf(8)]),
+      // Neural HDR: + the network's grid (src/gpu/itm.js).
+      finalN: bgl([samp(0), tex(1), tex(2), tex(3), tex(4), tex(5), tex(6), tex(7), buf(8),
+        { binding: 9, visibility: F, texture: { sampleType: 'float', viewDimension: '3d' } }]),
     };
     s.cnn = new VU.CnnRunner(device, s.sampler);
     current = s;
@@ -106,6 +111,8 @@
       this.pp = 0;
       this.lastT = 0;
       this.used = { method: null, net: null };
+      this.itm = VU.ItmRunner ? new VU.ItmRunner(device) : null; // neural HDR
+      this.hdrEngine = null;  // what the last HDR frame used: 'classic' | 'neural'
 
       this.lostListener = () => {
         if (this.destroyed) return;
@@ -121,9 +128,11 @@
       this.dummy = this.makeTex('dummy', 1, 1);
 
       if (this.ts) {
-        this.qs = device.createQuerySet({ type: 'timestamp', count: 3 });
-        this.qResolve = device.createBuffer({ size: 24, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
-        this.qRead = [0, 1, 2].map(() => device.createBuffer({ size: 24, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }));
+        // 0 start, 1 end of final, 2 end of frame-generation source work,
+        // 3/4 neural HDR network pass.
+        this.qs = device.createQuerySet({ type: 'timestamp', count: 5 });
+        this.qResolve = device.createBuffer({ size: 40, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+        this.qRead = [0, 1, 2].map(() => device.createBuffer({ size: 40, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }));
       }
       this.fg = VU.FrameGen ? new VU.FrameGen(this) : null;
       this.fgLive = false;     // the last frame went to frame-generation history
@@ -159,13 +168,14 @@
 
     // fmt: target format of the final pass (the canvas's, or frame-generation
     // history's).
-    pipeline(kind, tier, fmt = this.format) {
+    // neural: the final pass's neural HDR variant (binds the grid too).
+    pipeline(kind, tier, fmt = this.format, neural = false) {
       const hdr = kind === 'final' && this.hdrOut;
-      const key = `${kind}|${tier}|${hdr ? 1 : 0}|${kind === 'final' ? fmt : ''}`;
+      const key = `${kind}|${tier}|${hdr ? 1 : 0}|${kind === 'final' ? fmt : ''}${neural ? '|N' : ''}`;
       let p = this.pipes.get(key);
       if (p) return p;
       const gen = VU.WGSL[kind] || VU.HDR[kind];
-      const code = gen({ tier, hdrOut: hdr, f16: this.f16 && kind === 'up' });
+      const code = gen({ tier, hdrOut: hdr, f16: this.f16 && kind === 'up', neural });
       const module = this.device.createShaderModule({ code, label: key });
       module.getCompilationInfo?.().then((info) => {
         for (const m of info.messages) {
@@ -174,7 +184,7 @@
       });
       p = this.device.createRenderPipeline({
         label: key,
-        layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.bgl[kind]] }),
+        layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.bgl[neural ? 'finalN' : kind]] }),
         vertex: { module, entryPoint: 'vs' },
         fragment: { module, entryPoint: 'fs', targets: [{ format: kind === 'final' ? fmt : 'rgba16float' }] },
         primitive: { topology: 'triangle-list' },
@@ -241,13 +251,15 @@
       u[11] = Math.max(1.01, o.headroom || o.peak);
       u[12] = lum[0]; u[13] = lum[1]; u[14] = mainW; u[15] = mainH;
       u[16] = o.reach; u[17] = o.shaping; u[18] = o.boost; u[19] = o.wide;
-      u[20] = o.lights; u[21] = o.debug?.plainMaps ? 1 : 0; u[22] = o.debug?.view ? 1 : 0; u[23] = 0;
+      u[20] = o.lights; u[21] = o.debug?.plainMaps ? 1 : 0; u[22] = o.debug?.view ? 1 : 0;
+      u[23] = o.neuralStrength ?? 1;
     }
 
     // source: <video> or VideoFrame.
     // o: { up: 'off'|'perf'|'easu'|'easuQ'|'easuA'|'cnn', net, netFallback, sharp,
     //      tone: 0 none | 1 HDR look | 2 HDR, peak, headroom, reach, shaping, boost,
     //      wide, lights, strength, compare, outW, outH,
+    //      engine: 'classic' | 'neural' (true HDR only), neuralStrength,
     //      fg: { tier, m (media time), maxGap } for frame generation }
     render(source, o) {
       if (this.lost) throw new Error('WebGPU device lost');
@@ -273,7 +285,11 @@
       this.used = { method, net, scale, upscaled };
 
       const [pre] = this.target('pre', sw, sh);
-      const useAna = o.tone > 0;
+      // Neural HDR: true HDR output only; the classic engine runs until the
+      // network has loaded (or if it can't).
+      const neural = o.tone === 2 && o.engine === 'neural' && !!this.itm && this.itm.ready();
+      this.hdrEngine = o.tone === 2 ? (neural ? 'neural' : 'classic') : null;
+      const useAna = o.tone > 0 && !neural;
       let reset = false;
       let sizes = null;
       if (useAna) {
@@ -301,6 +317,18 @@
       const enc = dev.createCommandEncoder();
       const preTier = method === 'cnn' ? (net.startsWith('fsrcnnx') ? 2 : 0) : (PRE_TIER[method] || 0);
       this.pass(enc, this.pipeline('pre', preTier), preBG, pre.vuView, readback ? { beginningOfPassWriteIndex: 0 } : null);
+
+      // Neural HDR: thumbnail of the video -> network -> smoothed grid.
+      let itmRan = false;
+      if (neural) {
+        if (o.debug?.resetScene) this.itm.reset();
+        // debug.itmHold (tests): keep the current grid, time the rest alone.
+        if (!(o.debug?.itmHold && this.itm.have)) itmRan = this.itm.encode(enc, ext, now, {
+          ts: readback ? { querySet: this.qs, beginningOfPassWriteIndex: 3, endOfPassWriteIndex: 4 } : null,
+        });
+      } else if (this.itm && o.tone !== 2) {
+        this.itm.reset();
+      }
 
       // HDR analysis.
       const cur = this.pp, prev = 1 - this.pp;
@@ -358,22 +386,23 @@
 
       const T = this.tex, D = this.dummy;
       const finalTier = method === 'cnn' ? (net.startsWith('fsrcnnx') ? 2 : 3) : FINAL_TIER[method];
-      const fbg = this.bindGroup('final', [
+      const fbg = this.bindGroup(neural ? 'finalN' : 'final', [
         this.sampler, main, pre,
         useAna ? T.ana1 : D, useAna ? T.ana2 : D,
         useAna ? T.ana3 : D, useAna ? T.ana4 : D, useAna ? T[`scene${cur}`] : D, ub,
+        ...(neural ? [this.itm.grid] : []),
       ]);
       // o.debugTarget (tests): render into a texture instead of the canvas.
       const finalView = o.debugTarget ? o.debugTarget.createView()
         : histTex ? histTex.vuView : this.ctx.getCurrentTexture().createView();
-      this.pass(enc, this.pipeline('final', finalTier, finalFmt), fbg, finalView,
+      this.pass(enc, this.pipeline('final', finalTier, finalFmt, neural), fbg, finalView,
         readback ? { endOfPassWriteIndex: 1 } : null);
       if (fgOn) {
         this.fg.encodeSource(enc, pre, sw, sh, o.fg.maxGap ?? 0.2,
           readback ? { querySet: this.qs, endOfPassWriteIndex: 2 } : null);
       }
 
-      const nq = fgOn ? 3 : 2;
+      const nq = itmRan ? 5 : fgOn ? 3 : 2;
       if (readback) {
         enc.resolveQuerySet(this.qs, 0, nq, this.qResolve, 0);
         enc.copyBufferToBuffer(this.qResolve, 0, readback, 0, nq * 8);
@@ -384,7 +413,8 @@
         readback.mapAsync(GPUMapMode.READ).then(() => {
           const t = new BigUint64Array(readback.getMappedRange());
           const ms = Number(t[1] - t[0]) / 1e6;
-          const fms = nq === 3 ? Number(t[2] - t[1]) / 1e6 : null;
+          const fms = fgOn ? Number(t[2] - t[1]) / 1e6 : null;
+          if (itmRan) this.itm.noteMs(Number(t[4] - t[3]) / 1e6);
           readback.unmap();
           if (ms > 0 && ms < 1000) this.gpuMs = this.gpuMs == null ? ms : this.gpuMs * 0.9 + ms * 0.1;
           if (fms != null && fms >= 0 && fms < 1000) this.flowMs = this.flowMs == null ? fms : this.flowMs * 0.9 + fms * 0.1;
@@ -412,6 +442,7 @@
     destroy() {
       this.destroyed = true;
       this.fg?.destroy();
+      this.itm?.destroy();
       this.shared.listeners.delete(this.lostListener);
       try { this.ctx.unconfigure(); } catch {}
       for (const t of Object.values(this.tex)) t.destroy();

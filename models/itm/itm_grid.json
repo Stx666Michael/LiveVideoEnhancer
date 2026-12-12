@@ -1,0 +1,154 @@
+{
+ "model": "LiveGameHDR GridNet (HDRNet-style bilateral grid, 3x4 affine per cell)",
+ "source": "LiveGameHDR training/runs/best.pt",
+ "step": 20000,
+ "val_log_l1": 0.026640090509317815,
+ "dtype": "float16-le",
+ "count": 222784,
+ "thumb": [
+  256,
+  144
+ ],
+ "grid": {
+  "w": 16,
+  "h": 9,
+  "d": 8,
+  "coeffs": 12,
+  "channel": "c*8 + z"
+ },
+ "pmax": 8.0,
+ "layers": [
+  {
+   "name": "down.0",
+   "role": "down",
+   "cout": 16,
+   "cin": 3,
+   "k": 3,
+   "stride": 2,
+   "pad": 1,
+   "relu": true,
+   "w": 0,
+   "b": 432
+  },
+  {
+   "name": "down.2",
+   "role": "down",
+   "cout": 32,
+   "cin": 16,
+   "k": 3,
+   "stride": 2,
+   "pad": 1,
+   "relu": true,
+   "w": 448,
+   "b": 5056
+  },
+  {
+   "name": "down.4",
+   "role": "down",
+   "cout": 64,
+   "cin": 32,
+   "k": 3,
+   "stride": 2,
+   "pad": 1,
+   "relu": true,
+   "w": 5088,
+   "b": 23520
+  },
+  {
+   "name": "down.6",
+   "role": "down",
+   "cout": 64,
+   "cin": 64,
+   "k": 3,
+   "stride": 2,
+   "pad": 1,
+   "relu": true,
+   "w": 23584,
+   "b": 60448
+  },
+  {
+   "name": "local.0",
+   "role": "local",
+   "cout": 64,
+   "cin": 64,
+   "k": 3,
+   "stride": 1,
+   "pad": 1,
+   "relu": true,
+   "w": 60512,
+   "b": 97376
+  },
+  {
+   "name": "local.2",
+   "role": "local",
+   "cout": 64,
+   "cin": 64,
+   "k": 3,
+   "stride": 1,
+   "pad": 1,
+   "relu": false,
+   "w": 97440,
+   "b": 134304
+  },
+  {
+   "name": "glob_conv.0",
+   "role": "glob_conv",
+   "cout": 64,
+   "cin": 64,
+   "k": 3,
+   "stride": 2,
+   "pad": 1,
+   "relu": true,
+   "w": 134368,
+   "b": 171232
+  },
+  {
+   "name": "glob_conv.2",
+   "role": "glob_conv",
+   "cout": 64,
+   "cin": 64,
+   "k": 3,
+   "stride": 2,
+   "pad": 1,
+   "relu": true,
+   "w": 171296,
+   "b": 208160
+  },
+  {
+   "name": "glob_fc.0",
+   "role": "glob_fc",
+   "cout": 64,
+   "cin": 64,
+   "k": 1,
+   "stride": 1,
+   "pad": 0,
+   "relu": true,
+   "w": 208224,
+   "b": 212320
+  },
+  {
+   "name": "glob_fc.2",
+   "role": "glob_fc",
+   "cout": 64,
+   "cin": 64,
+   "k": 1,
+   "stride": 1,
+   "pad": 0,
+   "relu": false,
+   "w": 212384,
+   "b": 216480
+  },
+  {
+   "name": "head",
+   "role": "head",
+   "cout": 96,
+   "cin": 64,
+   "k": 1,
+   "stride": 1,
+   "pad": 0,
+   "relu": false,
+   "w": 216544,
+   "b": 222688
+  }
+ ]
+}

@@ -245,6 +245,7 @@
         peak: +s.hdrPeak, headroom: +s.displayPeak > 0 ? +s.displayPeak : +s.hdrPeak,
         reach: +s.hdrReach, shaping: +s.hdrShaping, boost: +s.hdrColorBoost,
         wide: +s.hdrWideColor, lights: +s.hdrColorLights, strength: +s.hdrStrength,
+        engine: s.hdrEngine === 'neural' ? 'neural' : 'classic', neuralStrength: +s.hdrNeuralStrength,
         compare: !!s.compare, outW: g.outW, outH: g.outH,
         fg: s.fgEnabled && this.backend.fg && this.pacer ? {
           tier: this.fgTierFor(s),
@@ -620,7 +621,17 @@
       const o = this.info;
       if (!o) return '—';
       const hr = +s.displayPeak > 0 ? ` · display ${(+s.displayPeak).toFixed(1)}×` : '';
-      return TONE_NAMES[o.tone] + (o.tone === 2 ? ` · peak ${o.peak}×${hr}` : '');
+      return TONE_NAMES[o.tone] + (o.tone === 2 ? ` · ${this.engineLabel(o)} · peak ${o.peak}×${hr}` : '');
+    }
+
+    // HDR engine in use (true HDR only), and why not the chosen one.
+    engineLabel(o) {
+      const b = this.backend;
+      if (o.engine !== 'neural') return 'Classic';
+      if (!b?.itm) return 'Classic (Neural needs WebGPU)';
+      if (b.itm.failed()) return 'Classic (Neural unavailable, see console)';
+      if (b.hdrEngine !== 'neural') return 'Classic (Neural loading)';
+      return 'Neural' + (b.itm.ms != null ? ` ${b.itm.ms.toFixed(2)} ms` : '');
     }
 
     refresh() {

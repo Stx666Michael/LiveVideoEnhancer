@@ -17,6 +17,8 @@
     // HDR (independent of upscaling)
     hdrEnabled: false,
     hdrMode: 'auto',       // auto | hdr | sdr (HDR look on any screen)
+    hdrEngine: 'neural',   // neural (LiveGameHDR's network; true HDR on WebGPU) | classic (analytic)
+    hdrNeuralStrength: 1,  // neural: 0 = the SDR picture .. 1 = the network's
     hdrPeak: 4.0,          // brightest highlights, x SDR white (1.5..12)
     hdrReach: 0.5,         // how far down the tonal range expansion reaches
     hdrShaping: 0.5,       // dim rim / bright centre for blown-out areas

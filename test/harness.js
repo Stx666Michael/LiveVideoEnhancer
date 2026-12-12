@@ -13,6 +13,7 @@
     upscaleMode: q.get('up') && q.get('up') !== 'off' ? q.get('up') : 'quality',
     hdrEnabled: !!q.get('hdr') && q.get('hdr') !== 'off',
     hdrMode: q.get('hdr') && q.get('hdr') !== 'off' ? q.get('hdr') : 'auto',
+    ...(q.get('engine') ? { hdrEngine: q.get('engine') } : {}),
     compare: q.get('compare') !== '0',
     stats: true,
     fgEnabled: !!q.get('fg') && q.get('fg') !== 'off',

@@ -23,12 +23,13 @@
   const PCT = (v) => `${Math.round(v * 100)}%`;
   const FMT = {
     sharpness: PCT, hdrReach: PCT, hdrShaping: PCT, hdrWideColor: PCT, hdrColorLights: PCT, hdrStrength: PCT,
+    hdrNeuralStrength: PCT,
     hdrColorBoost: (v) => `+${Math.round(v * 100)}%`,
     hdrPeak: (v) => `${(+v).toFixed(1)}× SDR white`,
   };
   const SLIDERS = Object.keys(FMT);
   const CHECKS = ['upscaleEnabled', 'hdrEnabled', 'fgEnabled', 'fgAudioSync', 'animeRestore', 'compare', 'stats'];
-  const SELECTS = ['upscaleMode', 'hdrMode', 'maxOutput', 'fgMultiplier', 'fgQuality'];
+  const SELECTS = ['upscaleMode', 'hdrMode', 'hdrEngine', 'maxOutput', 'fgMultiplier', 'fgQuality'];
 
   let s = null;
   let host = null;
@@ -66,8 +67,14 @@
     const usesHdr = s.hdrMode === 'hdr' || (s.hdrMode === 'auto' && hdrScreen);
     $('hdrOutRows').classList.toggle('hidden', !usesHdr);
     $('lookRow').classList.toggle('hidden', usesHdr);
+    const neural = s.hdrEngine === 'neural';
+    $('engineRow').classList.toggle('hidden', !usesHdr);
+    $('neuralRow').classList.toggle('hidden', !neural);
+    for (const el of document.querySelectorAll('.classic-only')) el.classList.toggle('hidden', neural);
     $('hdrHint').textContent = s.hdrMode === 'sdr' ? 'Local contrast and vibrance; works on any screen.'
-      : hdrScreen ? 'HDR screen: highlights go brighter than normal white.'
+      : hdrScreen ? (neural
+        ? 'Neural: a small trained network decides how bright each part gets (LiveGameHDR’s model; needs WebGPU).'
+        : 'HDR screen: highlights go brighter than normal white.')
       : s.hdrMode === 'hdr' ? 'No HDR screen detected: highlights will clip.'
       : 'No HDR screen detected: using the HDR look instead.';
     $('calibV').textContent = +s.displayPeak > 0 ? `${(+s.displayPeak).toFixed(1)}× SDR white` : 'not calibrated';
@@ -121,8 +128,8 @@
       fg && fg.out ? tile('FPS', `${fg.out}`, `from ${st.fps}`) : tile('FPS', `${st.fps || '—'}`, 'source'),
       tile('GPU', st.gpuMs != null ? `${st.gpuMs.toFixed(1)} ms` : '—', 'per frame'),
     ];
-    // "HDR · peak 4× · display 2.0×" -> "Peak 4× · display 2.0×"
-    const tone = (st.tone || '').replace(/^HDR · p/, 'P');
+    // "HDR · Neural · peak 4× · display 2.0×" -> "Neural · peak 4× · display 2.0×"
+    const tone = (st.tone || '').replace(/^HDR · /, '');
     let fgText = '';
     if (fg) fgText = fg.note ? fg.note : `${fg.mode} · ${fg.tier}${fg.auto ? ' (auto)' : ''}`;
     return head('ok', 'Active', chip) +

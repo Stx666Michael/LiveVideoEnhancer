@@ -6,7 +6,8 @@
 //   up    : pre (or a network's 2x output) -> rgba16f at output size.
 //           Edge-adaptive upscale (FSR 1 EASU-style).
 //   final : RCAS-style sharpening (or Catmull-Rom for Performance), deband,
-//           then SDR->HDR (src/shaders/hdr.js) or the HDR look, to the canvas.
+//           then SDR->HDR (src/shaders/hdr.js; the neural variant slices the
+//           grid from src/gpu/itm.js) or the HDR look, to the canvas.
 // Networks (FSRCNNX, Anime4K) run in src/gpu/cnn.js; HDR analysis passes are
 // in src/shaders/hdr.js.
 //
@@ -30,7 +31,7 @@ struct Params {
   compare: f32, frame: f32, deband: f32, headroom: f32,
   lumSize: vec2f, mainSize: vec2f,
   reach: f32, shaping: f32, boost: f32, wide: f32,
-  lights: f32, pad0: f32, pad1: f32, pad2: f32,   // pad0: test flag (plain map sampling)
+  lights: f32, pad0: f32, pad1: f32, pad2: f32,   // pad0/1: test flags; pad2: neural strength
 };
 
 struct VOut { @builtin(position) pos: vec4f };
@@ -419,7 +420,7 @@ fn shoulder(lin: vec3f) -> vec3f {
   let m2 = 0.8 + 0.2 * (1.0 - exp(-(mx - 0.8) / 0.2));
   return lin * (m2 / mx);
 }
-${VU.HDR.finalFns}
+${VU.HDR.finalFns}${o.neural ? VU.ITM.finalFns : ''}
 fn outSDR(g: vec3f, pos: vec2f) -> vec4f {
   return vec4f(clamp(g + (ign(pos) - 0.5) / 255.0, vec3f(0.0), vec3f(1.0)), 1.0);
 }
@@ -447,7 +448,7 @@ fn plain(g: vec3f, pos: vec2f) -> vec4f {
   }
   // A touch of dither before expansion so stretched gradients stay smooth.
   let gd = clamp(g + (ign(pos.xy + 31.0) - 0.5) / 255.0, vec3f(0.0), vec3f(1.0));
-  let hdr = hdrExpand(gd, uv);
+  let hdr = ${o.neural ? 'neuralExpand' : 'hdrExpand'}(gd, uv);
   if (HDR_OUT) { return vec4f(toGam(hdr), 1.0); }
   return outSDR(toGam(min(hdr, vec3f(1.0))), pos.xy);
 }

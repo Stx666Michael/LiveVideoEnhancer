@@ -1,7 +1,7 @@
 # Live Video Enhancer (Chrome extension)
 
 Enhances web video live, on your GPU: upscales it with trained networks (FSRCNNX, Anime4K), converts SDR video to
-HDR, and generates in-between frames for smoother motion. **Upscale**, **HDR** and **Frame generation** are
+HDR (analytic, or with a small trained network), and generates in-between frames for smoother motion. **Upscale**, **HDR** and **Frame generation** are
 independent switches: use any combination.
 Plain JavaScript + WGSL/GLSL shaders, no build step, no dependencies.
 
@@ -66,6 +66,45 @@ FSRCNNX 16 15–17 ms (fits 24/30 fps video; Auto steps down for 60 fps). HDR ad
     correction are done in Oklab (hue-preserving), skin excluded;
   - debanding and dither before expansion, then a soft roll-off into the calibrated display maximum.
 - Video that is already HDR (PQ/HLG) is detected and left alone.
+- **Engine** (true HDR only): **Neural** (default), below, or **Classic**, the analytic pipeline above. **Mode** is
+  under the HDR section's *More settings*.
+
+### Neural engine
+
+The small trained network from LiveGameHDR (the author's macOS SDR→HDR app for games), run in WebGPU compute
+(`src/gpu/itm.js`, shaders in `src/shaders/itm.js`). HDRNet-style: a CNN looks at a 256×144 thumbnail of the video
+and predicts a 16×9×8 bilateral grid of 3×4 colour transforms; the final pass looks up each pixel's transform by
+position and brightness and applies it in linear light.
+
+- Thumbnail: area average of the video frame (sRGB-encoded), 8-bit; the network (12 conv layers, 223 k weights,
+  ~45 M multiply-adds, f32 maths on fp16 weights) runs at most 30 times a second; the grid is eased over time
+  (τ = 0.12 s) and replaced at once on a scene cut.
+- The network's range (0–8× SDR white) is scaled into **Peak brightness** / the calibrated display maximum and
+  soft-clipped, as LiveGameHDR does; then **Strength** (0 = the SDR picture), **Colour boost** and **Wide colour**
+  as in the classic engine. Reach, Highlight shaping and Coloured lights are classic-only.
+- The grid is read with hardware trilinear filtering (`float32-filterable` where available, otherwise a half-float
+  grid), so the final pass costs about the same as the classic one.
+- Needs WebGPU and true HDR output; on the WebGL2 fallback, or until the network has loaded, the classic engine runs.
+  The stats overlay and the popup show which engine is in use (and the network's GPU time).
+
+**Parity** (`test/itm.html`, against LiveGameHDR's PyTorch code on four frames: two synthetic, a Poly Haven photo,
+and one smaller than the thumbnail): thumbnails identical apart from exact rounding ties (an area whose average lies
+exactly between two 8-bit levels); grid error equal to PyTorch's own fp32 → fp16-weights difference (max
+1.5–4.5×10⁻³ on values up to ±14.6); per-pixel output within 0.26 % of PyTorch (0.25 % with the half-float grid),
+and the same after mapping to a 4× display; grid smoothing exact, scene cuts included. On real 1080p game-trailer
+frames through the whole extension pipeline (video import, dither, final pass) luminance is within 0.4–0.5 %
+(median) of PyTorch's.
+
+**Cost** (Apple Silicon Mac, timestamp queries): the network pass is 0.6–0.7 ms for 1080p video and 0.8–0.9 ms for
+4K video (the thumbnail reads every video pixel), at most 30 times a second. Per frame without it, pre + final pass:
+1080p → 1080p 0.65 ms (classic, with its analysis, 0.64 ms), 1080p → 4K 2.2 ms (1.9 ms), 4K → 4K 2.6 ms (2.7 ms).
+
+**Measured** with `test/hdr.html?engine=neural` (same scenes as above, peak 4×): greys 1.21–1.38×, skin
+1.23–1.46×, a 6 px light in a dark scene 1.72×, half-frame white area 1.19×, rim vs. middle 0.93, lamp vs. white
+disc 2.75× vs. 1.88×, moving light 1.4 % frame to frame, banding 1.0‰ (1.7‰ without debanding). On game-trailer
+footage it lifts shadows and dark midtones (1.3–1.75×) and keeps highlights moderate (99th percentile 1.1–2.0× vs.
+classic's 2–3.6×). The network was trained on game frames tone-mapped from HDR photos (ACES, Reinhard, Hable, clip),
+not on film or video grading; for a highlight-forward look, switch to Classic.
 
 **Measured** (`test/hdr.html`, peak 4x, linear output read back from the GPU): greys 0.999–1.03x, skin 1.00–1.08x
 (without skin protection the lightest would get ~1.8x), a 6 px light in a dark scene 3.6x (peak eased into the 4x
@@ -126,6 +165,8 @@ Scene cuts are detected and show the nearest real frame (no blended frame). GPU 
 - Networks: `tools/mpv-to-ir.mjs` converts the authors' mpv shaders (kept unchanged in `third_party/`) into JSON;
   `src/gpu/cnn.js` turns each pass into WGSL, pools intermediate textures, and uses half-precision maths where the GPU
   supports it.
+- Neural HDR (`src/gpu/itm.js`): a compute pass after `pre` (thumbnail of the video → network → eased grid in a 3D
+  texture), at most 30 Hz; `final` slices the grid instead of reading the analysis pyramid.
 - **WebGPU** first (Metal on macOS, D3D12 on Windows), one shared device per page; **WebGL2** fallback without networks,
   true HDR or frame generation. Lost devices and blocked GPU access are retried with backoff; the site's picture shows
   meanwhile.
@@ -169,18 +210,26 @@ Scene cuts are detected and show the nearest real frame (no blended frame). GPU 
 Serve the folder (`python3 -m http.server 8766`) and open:
 
 - `test/harness.html`: the content script on a generated test video. `?up=quality|anime|fast|performance|off`,
-  `&hdr=auto|hdr|sdr|off`, `&fg=2|3|4|display`, `&fgq=auto|quality|balanced|performance`, `&fps=24`,
+  `&hdr=auto|hdr|sdr|off`, `&engine=neural|classic`, `&fg=2|3|4|display`, `&fgq=auto|quality|balanced|performance`, `&fps=24`,
   `&backend=webgl2`, `&compare=0`, `&src=<video url>`.
 - `test/framegen.html`: the frame generation measurements above. `?tier=balanced` runs one tier, `?notime` skips the
   timing, `?noauto` only loads the helpers (`__fg.score(scene, tier)` with `__VU.FG_TUNING` changed live, for tuning).
 - `test/quality.html`: the upscaling measurements above. Put six PNG photos in `test/local/0.png`…`5.png` for the
   real-photo scene.
-- `test/hdr.html`: the HDR measurements above (needs an HDR-capable browser and screen).
+- `test/hdr.html`: the HDR measurements above (needs an HDR-capable browser and screen); `?engine=neural` for the
+  neural engine.
+- `test/itm.html`: the neural engine's parity with PyTorch and its GPU cost. `?notime` skips the timing,
+  `?grid=rgba16float` tests the half-float grid.
 - `test/popup-preview.html`: the popup with a stubbed `chrome` API.
 - `tools/make-icons.html`: renders `icons/icon.svg` (and `icons/icon-16.svg` for the toolbar's 16 px) into the PNG
   sizes the manifest uses, previews them on light and dark backgrounds, and downloads them for `icons/`.
 
 To update a network: replace its `.glsl` in `third_party/`, then `node tools/mpv-to-ir.mjs third_party/<dir>/<file>.glsl`.
+
+To update the neural HDR model (with a checkout of LiveGameHDR next to this folder; uses its Python venv, which has
+torch): `../LiveGameHDR/training/.venv/bin/python tools/export_itm_weights.py` (reads `training/runs/best.pt`, writes
+`models/itm/itm_grid.bin` + `.json`), then `../LiveGameHDR/training/.venv/bin/python tools/make_itm_fixture.py` and
+`test/itm.html`.
 
 ## Credits and licences
 
@@ -190,3 +239,4 @@ Third-party parts keep their own licences (see `THIRD_PARTY_NOTICES.md`):
 - Anime4K by bloc97 (`third_party/anime4k/`): MIT.
 - EASU / RCAS follow AMD FidelityFX Super Resolution 1.0 (MIT); the shader code here is an independent port.
 - The HDR pipeline was designed after studying Headroom HDR (96dot/SDR-to-HDR-Video, MIT); the code is our own.
+- The neural HDR model (`models/itm/`) is the author's own (LiveGameHDR), trained on CC0 HDR images from Poly Haven.
