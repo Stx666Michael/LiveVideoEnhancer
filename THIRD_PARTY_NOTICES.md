@@ -11,7 +11,7 @@ Copyright (c) 2019-2021 bloc97. MIT License, full text in `third_party/anime4k/L
 
 ## Neural HDR model (models/itm/) and its test frames
 
-Not third-party: the grid network is the author's own (LiveGameHDR), trained on HDR images from Poly Haven
+Not third-party: the grid network is the author's own (LiveGameEnhancer), trained on HDR images from Poly Haven
 (polyhaven.com), which are CC0 (public domain). `test/fixtures/itm/photo.png` is derived from Poly Haven's
 "Abandoned Bakery" HDRI (CC0); the other fixture frames are generated.
 

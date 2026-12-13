@@ -1,6 +1,6 @@
-// WGSL for the neural HDR engine: LiveGameHDR's grid network (GridNet,
+// WGSL for the neural HDR engine: LiveGameEnhancer's grid network (GridNet,
 // HDRNet-style) as compute passes, plus the slicing/apply functions the final
-// pass uses. The maths mirrors LiveGameHDR's training/model.py and
+// pass uses. The maths mirrors LiveGameEnhancer's training/model.py and
 // Shaders.swift exactly (thumbnail, guide, grid layout, trilinear weights,
 // residual affine, range compression, soft clip); test/itm.html checks it
 // against PyTorch (test/fixtures/itm, made by tools/make_itm_fixture.py).
@@ -104,7 +104,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   dst[id.x] = s / ${n.toFixed(1)};
 }`;
 
-  // Temporal smoothing (LiveGameHDR's GridStore): exponential, tau seconds; a
+  // Temporal smoothing (LiveGameEnhancer's GridStore): exponential, tau seconds; a
   // big change (mean |new - old| over every 7th value > 0.25, a scene cut) or
   // a reset replaces the grid at once. Keeps the smoothed grid in GPU layout
   // ((z*GH + y)*GW + x)*NC + c and writes it to the 3D texture the final pass
@@ -158,7 +158,7 @@ fn main(@builtin(local_invocation_index) t: u32) {
   // and for filter mode a linear clamp sampler named samp.
   // mode 'filter': three hardware trilinear samples (one per affine row): the
   // texture unit does the 8-corner blend. 'exact': 24 loads, blended in f32
-  // like LiveGameHDR's Metal sliceGrid; 3x slower at 4K, kept for tests.
+  // like LiveGameEnhancer's Metal sliceGrid; 3x slower at 4K, kept for tests.
   const sliceFns = (mode = 'filter') => `
 const ITM_PMAX = ${SPEC.PMAX.toFixed(1)};
 // Guide: half luma, half max channel, on the sRGB-encoded value.

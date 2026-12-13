@@ -1,4 +1,4 @@
-"""Parity fixture for the neural HDR engine (src/gpu/itm.js), from LiveGameHDR's PyTorch code.
+"""Parity fixture for the neural HDR engine (src/gpu/itm.js), from LiveGameEnhancer's PyTorch code.
 
 For a few test frames (PNG, sRGB 8-bit) it records what PyTorch computes:
 the 256x144 thumbnail (as a lossless PNG), the network's grid, and for sample
@@ -6,10 +6,10 @@ pixels the sliced + applied output (linear, 0..8) and the same mapped to a
 4x display (compressRange + softClip). test/itm.html runs the WGSL version on
 the same frames and compares.
 
-  ../LiveGameHDR/training/.venv/bin/python tools/make_itm_fixture.py
+  ../LiveGameEnhancer/training/.venv/bin/python tools/make_itm_fixture.py
 
 Frames: two synthetic scenes and one Poly Haven HDR photo (CC0), exposed and
-tone mapped with ACES the way LiveGameHDR's training data is made.
+tone mapped with ACES the way LiveGameEnhancer's training data is made.
 """
 import json
 import math
@@ -21,7 +21,7 @@ import torch
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
-TRAIN = ROOT.parent / "LiveGameHDR" / "training"
+TRAIN = ROOT.parent / "LiveGameEnhancer" / "training"
 sys.path.insert(0, str(TRAIN))
 from model import (GD, GH, GW, NC, PMAX, GridNet, apply_affine, guide, linear_to_srgb,  # noqa: E402
                    make_thumb, slice_grid, srgb_to_linear)

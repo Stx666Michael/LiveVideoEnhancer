@@ -73,7 +73,7 @@
     for (const el of document.querySelectorAll('.classic-only')) el.classList.toggle('hidden', neural);
     $('hdrHint').textContent = s.hdrMode === 'sdr' ? 'Local contrast and vibrance; works on any screen.'
       : hdrScreen ? (neural
-        ? 'Neural: a small trained network decides how bright each part gets (LiveGameHDR’s model; needs WebGPU).'
+        ? 'Neural: a small trained network decides how bright each part gets (LiveGameEnhancer’s model; needs WebGPU).'
         : 'HDR screen: highlights go brighter than normal white.')
       : s.hdrMode === 'hdr' ? 'No HDR screen detected: highlights will clip.'
       : 'No HDR screen detected: using the HDR look instead.';

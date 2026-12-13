@@ -1,6 +1,6 @@
 {
- "model": "LiveGameHDR GridNet (HDRNet-style bilateral grid, 3x4 affine per cell)",
- "source": "LiveGameHDR model v2 (training/runs_v2/best.pt)",
+ "model": "LiveGameEnhancer GridNet (HDRNet-style bilateral grid, 3x4 affine per cell)",
+ "source": "LiveGameEnhancer model v2 (training/runs_v2/best.pt)",
  "step": 16000,
  "val_log_l1": 0.014733857417013496,
  "dtype": "float16-le",

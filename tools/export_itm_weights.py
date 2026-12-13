@@ -1,13 +1,13 @@
-"""Export LiveGameHDR's trained grid network (GridNet) for the extension.
+"""Export LiveGameEnhancer's trained grid network (GridNet) for the extension.
 
 Writes models/itm/itm_grid.bin (all weights and biases, little-endian fp16,
 PyTorch layout [out][in][kh][kw]) and models/itm/itm_grid.json (the layers and
 where each one's numbers are in the .bin). src/gpu/itm.js reads both.
 
-Run with LiveGameHDR's venv (it has torch), from anywhere:
+Run with LiveGameEnhancer's venv (it has torch), from anywhere:
 
-  ../LiveGameHDR/training/.venv/bin/python tools/export_itm_weights.py \
-      [--ckpt ../LiveGameHDR/training/runs_v2/best.pt] [--version v2]
+  ../LiveGameEnhancer/training/.venv/bin/python tools/export_itm_weights.py \
+      [--ckpt ../LiveGameEnhancer/training/runs_v2/best.pt] [--version v2]
 """
 import argparse
 import json
@@ -17,11 +17,11 @@ import numpy as np
 import torch
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_CKPT = ROOT.parent / "LiveGameHDR" / "training" / "runs_v2" / "best.pt"
+DEFAULT_CKPT = ROOT.parent / "LiveGameEnhancer" / "training" / "runs_v2" / "best.pt"
 OUT = ROOT / "models" / "itm"
 
 # (state_dict prefix, stride, ReLU after, role). Order = evaluation order;
-# itm.js wires them up by role (see GridNet in LiveGameHDR training/model.py).
+# itm.js wires them up by role (see GridNet in LiveGameEnhancer training/model.py).
 LAYERS = [
     ("down.0", 2, True, "down"),
     ("down.2", 2, True, "down"),
@@ -65,8 +65,8 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "itm_grid.bin").write_bytes(flat.tobytes())
     manifest = {
-        "model": "LiveGameHDR GridNet (HDRNet-style bilateral grid, 3x4 affine per cell)",
-        "source": f"LiveGameHDR model {args.version} (training/{args.ckpt.parent.name}/{args.ckpt.name})",
+        "model": "LiveGameEnhancer GridNet (HDRNet-style bilateral grid, 3x4 affine per cell)",
+        "source": f"LiveGameEnhancer model {args.version} (training/{args.ckpt.parent.name}/{args.ckpt.name})",
         "step": int(ck.get("step", 0)),
         "val_log_l1": float(ck["val"]) if "val" in ck else None,
         "dtype": "float16-le",

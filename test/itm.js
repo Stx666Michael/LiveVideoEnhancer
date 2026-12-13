@@ -1,5 +1,5 @@
 // Neural HDR engine checks (see itm.html):
-//  1. parity with LiveGameHDR's PyTorch code on the fixture frames: thumbnail,
+//  1. parity with LiveGameEnhancer's PyTorch code on the fixture frames: thumbnail,
 //     grid, sliced + applied output, display mapping; grid smoothing;
 //  2. GPU time of the network pass and of whole frames, classic vs. neural.
 (async () => {

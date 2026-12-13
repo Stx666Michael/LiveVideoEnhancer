@@ -1,10 +1,10 @@
-// Neural HDR engine on WebGPU: runs LiveGameHDR's grid network (shaders in
+// Neural HDR engine on WebGPU: runs LiveGameEnhancer's grid network (shaders in
 // src/shaders/itm.js) on a 256x144 thumbnail of the video, at most ~30 times
 // a second, and keeps a time-smoothed bilateral grid in a 3D texture. The
 // final pass (src/shaders/wgsl.js, NEURAL variant) slices that grid per pixel.
 //
 // Weights: models/itm/itm_grid.bin (fp16) + itm_grid.json, exported from
-// LiveGameHDR's checkpoint by tools/export_itm_weights.py. The maths runs in
+// LiveGameEnhancer's checkpoint by tools/export_itm_weights.py. The maths runs in
 // f32 (about 45 M multiply-adds per run: well under a millisecond).
 //
 // Per device: weights, pipelines and activation buffers (shared by every
