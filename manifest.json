@@ -30,8 +30,10 @@
         "src/shaders/wgsl.js",
         "src/shaders/glsl.js",
         "src/shaders/flow.js",
+        "src/shaders/flownet.js",
         "src/gpu/cnn.js",
         "src/gpu/itm.js",
+        "src/gpu/flownet.js",
         "src/gpu/framegen.js",
         "src/gpu/webgpu.js",
         "src/gpu/webgl2.js",
@@ -45,7 +47,7 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": ["third_party/fsrcnnx/*.json", "third_party/anime4k/*.json", "models/itm/*"],
+      "resources": ["third_party/fsrcnnx/*.json", "third_party/anime4k/*.json", "models/itm/*", "models/flownet/*"],
       "matches": ["<all_urls>"],
       "use_dynamic_url": true
     }

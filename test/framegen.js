@@ -84,6 +84,18 @@
         g.lineWidth = 4; g.strokeStyle = '#111'; g.beginPath(); g.arc(x, 380, 150, 0, Math.PI * 2); g.stroke();
       },
     },
+    {
+      // A small textured ball crossing a slow pan fast (60 px/frame): coarse
+      // levels blur it into the background, so the search alone loses it.
+      name: 'Small fast ball (60 px/frame)',
+      draw: (g, tau) => {
+        pan(g, tex1, 300 + 120 * tau, 200);
+        const x = 640 + 1440 * tau, y = 420 - 240 * tau;
+        g.save(); g.beginPath(); g.arc(x, y, 45, 0, Math.PI * 2); g.clip();
+        g.drawImage(tex2, 1500 - x, 600 - y, W, H, 0, 0, W, H);
+        g.restore();
+      },
+    },
     { name: 'Subtitles over fast pan', draw: (g, tau) => { pan(g, tex1, 300 + 600 * tau, 200); subtitle(g); }, region: [150, 610, 1130, 670] },
     {
       name: 'Fade to black',
@@ -108,7 +120,12 @@
   const read = () => { reader.drawImage(out, 0, 0); return reader.getImageData(0, 0, W, H).data; };
   const base = { up: 'off', tone: 0, sharp: 0, peak: 4, headroom: 4, reach: 0.5, shaping: 0.5, boost: 0, wide: 0, lights: 0.5, strength: 0, compare: false };
 
-  async function ready(tier) {
+  async function ready(tier, engine = 'search') {
+    backend.fg.engine = engine;
+    if (engine === 'neural') {
+      backend.fg.netRunner();
+      await backend.fg.net.whenReady();
+    }
     for (let i = 0; i < 400; i++) {
       if (backend.fg.ensure(tier, backend.format)) return;
       if (backend.fg.failed) throw new Error('frame generation shaders failed to compile (see console)');
@@ -116,15 +133,18 @@
     }
     throw new Error('frame generation pipelines never became ready');
   }
-  function feed(src, m, tier, outW = W, outH = H) {
+  function feed(src, m, tier, outW = W, outH = H, engine = 'search') {
     const vf = new VideoFrame(src, { timestamp: Math.round(m * 1e6) });
-    backend.render(vf, { ...base, outW, outH, fg: { tier, m, maxGap: 1 } });
+    backend.render(vf, { ...base, outW, outH, fg: { tier, engine, m, maxGap: 1 } });
     vf.close();
     if (!backend.fgLive) throw new Error('frame generation did not run');
   }
   const draw = (scene, tau) => { const c = canvas(W, H); scene.draw(c.getContext('2d'), tau); return c; };
   const TIERS = VU.FG_TIERS.map((t, i) => [t.name, i]).reverse();
   if (q.get('tier')) TIERS.splice(0, TIERS.length, ...TIERS.filter(([n]) => n.toLowerCase() === q.get('tier')));
+  // Motion engines: block matching alone, and with FlowNet (?engine=search|neural for one).
+  const ENGINES = q.get('engine') ? [q.get('engine')] : ['search', 'neural'];
+  const RUNS = TIERS.flatMap(([tname, tier]) => ENGINES.map((e) => [tname + (e === 'neural' ? ' + Neural' : ''), tier, e]));
 
   // Debug: read a frame-generation texture (rg16float / rgba16float) back.
   const h2f = (h) => {
@@ -149,13 +169,13 @@
   }
   // Tuning: mean PSNR of one scene / tier at t = 1/4, 1/2, 3/4 (VU.FG_TUNING
   // can be changed live between calls).
-  async function score(si, tier) {
+  async function score(si, tier, engine = 'search') {
     const sc = SCENES[si];
     const tr = {};
     for (const k of [-4, 0, 1, 2, 3, 4]) tr[k] = draw(sc, k / (FPS * SUB));
-    await ready(tier);
+    await ready(tier, engine);
     backend.fg.reset();
-    for (const k of [-4, 0, 4]) feed(tr[k], 1 + k / (FPS * SUB), tier);
+    for (const k of [-4, 0, 4]) feed(tr[k], 1 + k / (FPS * SUB), tier, W, H, engine);
     const fr = backend.fg.frames;
     let sum = 0, reg = 0;
     for (const p of [1, 2, 3]) {
@@ -191,10 +211,11 @@
     };
     row('Repeat (no frame generation)', rep);
     if (!scene.cut) row('Blend (cross-fade)', blend);
-    for (const [tname, tier] of TIERS) {
-      await ready(tier);
+    for (const [tname, tier, engine] of RUNS) {
+      await ready(tier, engine);
       backend.fg.reset();
-      for (const k of [-4, 0, 4]) feed(truth[k], 1 + k / (FPS * SUB), tier);
+      for (const k of [-4, 0, 4]) feed(truth[k], 1 + k / (FPS * SUB), tier, W, H, engine);
+      if (engine === 'neural' && !backend.fg.netUsed) throw new Error('the network did not run on the pair');
       const fr = backend.fg.frames;
       const A = fr[fr.length - 2], B = fr[fr.length - 1];
       const ys = PH.map((p) => { backend.present(A.seq, B.seq, p / 4); return lumaOf(read()); });
@@ -223,14 +244,15 @@
     const scene = SCENES[1];
     const srcs = [0, 1, 2, 3].map((k) => { const c = canvas(SW, SH); const g = c.getContext('2d'); g.scale(SW / W, SH / H); scene.draw(g, k / FPS); return c; });
     const timing = [];
-    for (const [tname, tier] of TIERS) {
-      await ready(tier);
+    for (const [tname, tier, engine] of RUNS) {
+      await ready(tier, engine);
       backend.fg.reset();
       backend.flowMs = null; backend.fg.presentMs = null; backend.gpuMs = null;
+      if (backend.fg.net) backend.fg.net.ms = null;
       let m = 10;
       for (let i = 0; i < 60; i++) {
         m += 1 / FPS;
-        feed(srcs[i % 4], m, tier, OW, OH);
+        feed(srcs[i % 4], m, tier, OW, OH, engine);
         const fr = backend.fg.frames;
         if (fr.length >= 2) {
           for (const t of [0.25, 0.5, 0.75]) backend.present(fr[fr.length - 2].seq, fr[fr.length - 1].seq, t);
@@ -238,12 +260,12 @@
         await backend.device.queue.onSubmittedWorkDone();
       }
       await sleep(300);
-      timing.push({ tier: tname, flowMs: backend.flowMs, presentMs: backend.fg.presentMs, renderMs: backend.gpuMs });
+      timing.push({ tier: tname, flowMs: backend.flowMs, netMs: engine === 'neural' ? backend.fg.netMs : null, presentMs: backend.fg.presentMs, renderMs: backend.gpuMs });
     }
     results.timing = timing;
     html += `<h2>GPU time, 1920×1080 source → 3840×2160 output (${backend.f16 ? 'fp16' : 'fp32'} motion search)</h2>` +
-      '<table><tr><th>Tier</th><th>Motion, per source frame</th><th>Per generated frame</th><th>Rest of the pipeline (upscale off)</th></tr>' +
-      timing.map((r) => `<tr><td>${r.tier}</td><td>${r.flowMs?.toFixed(2) ?? '—'} ms</td><td>${r.presentMs?.toFixed(2) ?? '—'} ms</td><td>${r.renderMs?.toFixed(2) ?? '—'} ms</td></tr>`).join('') +
+      '<table><tr><th>Tier</th><th>Motion, per source frame</th><th>of which FlowNet</th><th>Per generated frame</th><th>Rest of the pipeline (upscale off)</th></tr>' +
+      timing.map((r) => `<tr><td>${r.tier}</td><td>${r.flowMs?.toFixed(2) ?? '—'} ms</td><td>${r.netMs != null ? `${r.netMs.toFixed(2)} ms` : '—'}</td><td>${r.presentMs?.toFixed(2) ?? '—'} ms</td><td>${r.renderMs?.toFixed(2) ?? '—'} ms</td></tr>`).join('') +
       '</table>';
   }
 

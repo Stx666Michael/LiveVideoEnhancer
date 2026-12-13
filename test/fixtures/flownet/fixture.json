@@ -1,0 +1,29 @@
+{
+ "frames": [
+  "a.png",
+  "b.png"
+ ],
+ "thumbs": [
+  "a_thumb.png",
+  "b_thumb.png"
+ ],
+ "out": "out.bin",
+ "shape": [
+  6,
+  72,
+  128
+ ],
+ "disc_A": [
+  132.0,
+  160.0
+ ],
+ "disc_motion": [
+  25.6,
+  0
+ ],
+ "camera_motion": [
+  -9.6,
+  0
+ ],
+ "ckpt_step": 10000
+}

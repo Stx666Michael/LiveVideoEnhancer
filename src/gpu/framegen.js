@@ -5,13 +5,22 @@
 // src/pacing.js through the enhancer.
 //
 //   encodeSource()  once per source frame, in the backend's command encoder:
-//                   luma pyramid, motion A->B (+ B->A), consistency, summary
+//                   [FlowNet], luma pyramid, motion A->B (+ B->A), consistency, summary
 //   present()       once per display refresh that shows something new:
 //                   [motion at t] -> warp into the canvas
 //
 // Pipelines are compiled asynchronously the first time a tier/format is
 // needed; until they're ready the backend keeps drawing straight to the
 // canvas, so a slow shader compile never stalls playback.
+//
+// Motion engine (this.engine, from the fgEngine setting):
+//   'search'  block matching only (src/shaders/flow.js)
+//   'neural'  plus LiveGameEnhancer's FlowNet (src/gpu/flownet.js) on 512x288
+//             copies of the source frames: its vectors are extra candidates on
+//             every search level and its occlusion joins the consistency
+//             check. The search still decides each block's vector, at full
+//             working resolution. Until the network has loaded (or if it
+//             can't), the search runs alone.
 (() => {
   const VU = (globalThis.__VU ||= {});
   const T = () => VU.FG_TIERS;
@@ -44,8 +53,8 @@
     return {
       lum0: bgl([samp(0), tex(1), buf(2)]),
       lumDown: bgl([samp(0), tex(1), buf(2)]),
-      me: bgl([samp(0), tex(1), tex(2), tex(3), tex(4), buf(5)]),
-      fb: bgl([samp(0), tex(1), tex(2), buf(3)]),
+      me: bgl([samp(0), tex(1), tex(2), tex(3), tex(4), buf(5), tex(6)]),
+      fb: bgl([samp(0), tex(1), tex(2), buf(3), tex(4)]),
       stat: bgl([tex(0), tex(1), tex(2), buf(3)]),
       tflow: bgl([samp(0), tex(1), tex(2), tex(3), tex(4), buf(5)]),
       warp: bgl([samp(0), tex(1), tex(2), tex(3), tex(4), tex(5), tex(6), buf(7)]),
@@ -73,6 +82,10 @@
       this.ring = 0;
       this.presentMs = null;
       this.failed = false;
+      this.engine = 'search';
+      this.net = null;            // FlowNetRunner, made when the neural engine is first used
+      this.netSeq = [0, 0, 0];    // per history slot: seq of the frame whose network features it holds
+      this.netUsed = false;       // the last pair's search had the network's vectors
       this.uf = new Float32Array((SLOTS * SLOT) / 4);
       const U = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST;
       this.ub = this.dev.createBuffer({ size: SLOTS * SLOT, usage: U, label: 'fg-src' });
@@ -228,12 +241,32 @@
       return this.hist[slot];
     }
 
-    // Uniform slot helper: 16 floats at slot i.
-    u(i, a, b = [0, 0, 0, 0], c = [0, 0, 0, 0], d = [0, 0, 0, 0]) {
+    // Uniform slot helper: 20 floats at slot i.
+    u(i, a, b = [0, 0, 0, 0], c = [0, 0, 0, 0], d = [0, 0, 0, 0], e = [0, 0, 0, 0]) {
       const o = (i * SLOT) / 4;
-      this.uf.set(a, o); this.uf.set(b, o + 4); this.uf.set(c, o + 8); this.uf.set(d, o + 12);
-      return { buffer: this.ub, offset: i * SLOT, size: 64 };
+      this.uf.set(a, o); this.uf.set(b, o + 4); this.uf.set(c, o + 8); this.uf.set(d, o + 12); this.uf.set(e, o + 16);
+      return { buffer: this.ub, offset: i * SLOT, size: 80 };
     }
+
+    // The neural engine's runner, once its weights and pipelines are ready
+    // (starts loading them on first call). null for the search engine.
+    netRunner() {
+      if (this.engine !== 'neural') return null;
+      this.net ||= new VU.FlowNetRunner(this.dev, { timestamps: !!this.ts });
+      return this.net.ready() ? this.net : null;
+    }
+
+    // 'loading' | 'ready' | 'failed' | null (search engine).
+    get netState() {
+      if (this.engine !== 'neural') return null;
+      if (!this.net) return 'loading';
+      return this.net.failed() ? 'failed' : this.net.ready() ? 'ready' : 'loading';
+    }
+
+    get netMs() { return this.net?.ms ?? null; }
+
+    // After the backend submits the encoder encodeSource wrote to.
+    afterSubmit() { this.net?.collect(); }
 
     // Records the luma pyramid of the pending frame and the motion between it
     // and the previous frame (when they're close enough in time).
@@ -267,6 +300,18 @@
       const B = this.frames[idx];
       for (const k of [...this.pairs.keys()]) if (!this.frames.some((x) => x.seq === k)) this.pairs.delete(k);
 
+      // Neural engine: this frame's network features, and the pair's motion
+      // (when the previous frame's features are there).
+      const net = this.netRunner();
+      let netPair = false;
+      if (net) {
+        const pairOk = A && B.m > A.m && B.m - A.m <= maxGap && this.netSeq[A.slot] === A.seq;
+        netPair = net.encode(enc, pre, B.slot, pairOk ? A.slot : null);
+        this.netSeq[B.slot] = B.seq;
+      }
+      this.netUsed = netPair;
+      const NS = VU.FLOWNET?.SPEC;
+
       if (A && B.m > A.m && B.m - A.m <= maxGap) {
         const old = this.pairs.get(B.seq);
         const ring = old ? old.ring : (this.ring ^= 1);
@@ -287,16 +332,20 @@
               [lw, lh, fw, fh],
               [pw, ph, k < L - 1 ? 1 : 0, temporal ? 1 : 0],
               [K.radius, k === L - 1 ? K.lambdaCoarse : K.lambda[tier], k === 0 && ti.sub ? 1 : 0, 1 / (1 << k)],
-              [ti.refine, K.zeroBias, K.edge, K.floor]);
+              [ti.refine, K.zeroBias, K.edge, K.floor],
+              netPair ? [lw / NS.IW, lh / NS.IH, 1, dir === 'F' ? 0 : 1] : [0, 0, 0, 0]);
             passes.push([P('me', RGBA),
-              this.bind('me', [this.sampler, this.pyr[X.slot][k], this.pyr[Y.slot][k], par, temporal || this.dummy, uni]),
+              this.bind('me', [this.sampler, this.pyr[X.slot][k], this.pyr[Y.slot][k], par, temporal || this.dummy, uni,
+                netPair ? net.flow : this.dummy]),
               target.vuView]);
           }
         }
         if (ti.both) {
-          const uni = this.u(us++, [w0, h0, ...this.fl[0]]);
-          passes.push([P('fb', RGBA), this.bind('fb', [this.sampler, this.mf[0], this.mb[0], uni]), this.pF[ring].vuView]);
-          passes.push([P('fb', RGBA), this.bind('fb', [this.sampler, this.mb[0], this.mf[0], uni]), this.pB[ring].vuView]);
+          const occ = netPair ? net.occ : this.dummy;
+          const uF = this.u(us++, [w0, h0, ...this.fl[0]], [netPair ? 1 : 0, 0, K.occ[1], 0]);
+          const uB = this.u(us++, [w0, h0, ...this.fl[0]], [netPair ? 1 : 0, 1, K.occ[1], 0]);
+          passes.push([P('fb', RGBA), this.bind('fb', [this.sampler, this.mf[0], this.mb[0], uF, occ]), this.pF[ring].vuView]);
+          passes.push([P('fb', RGBA), this.bind('fb', [this.sampler, this.mb[0], this.mf[0], uB, occ]), this.pB[ring].vuView]);
         }
         const Lc = L - 1;
         const coarseF = Lc === 0 && !ti.both ? this.pF[ring] : this.mf[Lc];
@@ -342,9 +391,9 @@
         stat = this.pS[pair.ring];
         flow = this.pF[pair.ring];
         if (ti.tflow) {
-          this.pf.set([w0, h0, fw, fh, t, K.occ[0], K.occ[1], K.occ[2], 0, 0, 0, 0, 0, 0, 0, 0], 0);
+          this.pf.set([w0, h0, fw, fh, t, K.occ[0], K.occ[1], K.occ[2], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0);
           const bg = this.bind('tflow', [this.sampler, this.pyr[fA.slot][0], this.pyr[fB.slot][0],
-            this.pF[pair.ring], this.pB[pair.ring], { buffer: this.pb, offset: 0, size: 64 }]);
+            this.pF[pair.ring], this.pB[pair.ring], { buffer: this.pb, offset: 0, size: 80 }]);
           this.pass(enc, this.pipe('tflow', tier, RGBA), bg, this.tf.vuView,
             readback ? { querySet: this.qs, beginningOfPassWriteIndex: 0 } : null);
           first = false;
@@ -352,11 +401,11 @@
         }
       }
       const [ow, oh] = [this.hist[0].width, this.hist[0].height];
-      this.pf.set([ow, oh, w0, h0, fw, fh, t, mode, opts.compare ? 1 : 0, 0, 0, 0, 0, 0, 0, 0], o);
+      this.pf.set([ow, oh, w0, h0, fw, fh, t, mode, opts.compare ? 1 : 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], o);
       dev.queue.writeBuffer(this.pb, 0, this.pf);
       const bg = this.bind('warp', [this.sampler, this.hist[fA.slot], this.hist[fB.slot],
         interp ? this.pyr[fA.slot][0] : this.dummy, interp ? this.pyr[fB.slot][0] : this.dummy,
-        flow, stat, { buffer: this.pb, offset: SLOT, size: 64 }]);
+        flow, stat, { buffer: this.pb, offset: SLOT, size: 80 }]);
       let ts = null;
       if (readback) ts = first ? { querySet: this.qs, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } : { querySet: this.qs, endOfPassWriteIndex: 1 };
       this.pass(enc, warpPipe, bg, view, ts);
@@ -382,6 +431,8 @@
       this.dummy = null;
       this.ub.destroy();
       this.pb.destroy();
+      this.net?.destroy();
+      this.net = null;
       if (this.ts) { this.qs.destroy(); this.qResolve.destroy(); this.qRead.forEach((b) => b.destroy()); }
     }
   }

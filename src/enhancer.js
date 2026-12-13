@@ -249,6 +249,7 @@
         compare: !!s.compare, outW: g.outW, outH: g.outH,
         fg: s.fgEnabled && this.backend.fg && this.pacer ? {
           tier: this.fgTierFor(s),
+          engine: s.fgEngine === 'neural' ? 'neural' : 'search',
           m: this.lastMedia ?? this.video.currentTime,
           maxGap: 3.5 / Math.max(1, this.videoFps),
         } : null,
@@ -544,6 +545,7 @@
       return {
         mode: multLabel(want) + (m !== want ? ` → ${multLabel(m)}` : ''),
         tier: VU.FG_TIERS[b.fg.tier].name,
+        motion: this.motionLabel(false),
         auto: !(s.fgQuality in FG_FIXED),
         out: st ? Math.round(st.pps) : Math.round(fps * this.pacer.effective(m, fps)),
       };
@@ -568,6 +570,8 @@
       if (!long) return head;
       const ms = [];
       if (b.flowMs != null) ms.push(`flow ${b.flowMs.toFixed(2)} ms`);
+      const motion = this.motionLabel(true);
+      if (motion) ms.push(motion);
       if (b.fg.presentMs != null) ms.push(`present ${b.fg.presentMs.toFixed(2)} ms`);
       if (this.fgLoad != null) ms.push(`GPU busy ${(this.fgLoad * 100).toFixed(0)}%`);
       const d = this.pacer.delayMs(fps, this.video.playbackRate || 1);
@@ -622,6 +626,17 @@
       if (!o) return '—';
       const hr = +s.displayPeak > 0 ? ` · display ${(+s.displayPeak).toFixed(1)}×` : '';
       return TONE_NAMES[o.tone] + (o.tone === 2 ? ` · ${this.engineLabel(o)} · peak ${o.peak}×${hr}` : '');
+    }
+
+    // Frame generation's motion engine when Neural is chosen, and why it isn't
+    // running yet. long: with the network's GPU time (in the flow time).
+    motionLabel(long) {
+      const fg = this.backend?.fg;
+      const st = fg?.netState;
+      if (!st) return null;
+      if (st === 'failed') return 'Neural unavailable (see console)';
+      if (st === 'loading') return 'Neural loading';
+      return long && fg.netMs != null ? `FlowNet ${fg.netMs.toFixed(2)} ms` : 'Neural';
     }
 
     // HDR engine in use (true HDR only), and why not the chosen one.

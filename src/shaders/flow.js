@@ -33,7 +33,7 @@
 
   const header = (o) => `${o.f16 ? 'enable f16;\nalias hf = f16;' : 'alias hf = f32;'}
 const TIER: u32 = ${o.tier | 0}u;   // 0 performance, 1 balanced, 2 quality
-struct U { a: vec4f, b: vec4f, c: vec4f, d: vec4f };
+struct U { a: vec4f, b: vec4f, c: vec4f, d: vec4f, e: vec4f };
 struct VOut { @builtin(position) pos: vec4f };
 @vertex fn vs(@builtin(vertex_index) i: u32) -> VOut {
   var p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
@@ -99,10 +99,12 @@ fn S(p: vec2f) -> f32 { return textureSampleLevel(src, samp, p / u.a.xy, 0.0).r;
 @group(0) @binding(3) var par: texture_2d<f32>;   // coarser level's result
 @group(0) @binding(4) var tmp: texture_2d<f32>;   // previous pair, finest level
 @group(0) @binding(5) var<uniform> u: U;
+@group(0) @binding(6) var net: texture_2d<f32>;   // FlowNet (neural engine): A->B xy, B->A zw, 512-px units
 // a: level size, flow size
 // b: parent flow size, hasParent, hasTemporal
 // c: radius, lambda, subpixel, temporal scale
 // d: refine rounds, zero bias, edge penalty, energy floor
+// e: level px per network px (x, y), hasNet, direction (0: A->B, 1: B->A)
 // Costs are relative to the block's own texture (mean |high-pass|), so
 // low-contrast video is matched as reliably as crisp video.
 
@@ -162,6 +164,19 @@ fn para(m: f32, c: f32, p: f32) -> f32 {
   loadA();
   var best = vec2f(0.0);
   var bc = 1e9;
+  // The network's vector for this block: one more candidate on every level
+  // (it finds small, fast objects the coarse-to-fine search loses).
+  var hasNet = u.e.z > 0.5;
+  var netV = vec2f(0.0);
+  if (hasNet) {
+    let nv = textureSampleLevel(net, samp, C / u.a.xy, 0.0);
+    netV = round(select(nv.xy, nv.zw, u.e.w > 0.5) * u.e.xy);
+    // Only where the block lands inside the other frame: at the edges the
+    // network (which sees the frame at 512x288) is least reliable, and
+    // content leaving the frame is better left to the search.
+    let q = C + netV;
+    hasNet = all(q >= vec2f(0.0)) && all(q <= u.a.xy);
+  }
   if (u.b.z < 0.5) {
     // Coarsest level: exhaustive search.
     pred = vec2f(0.0);
@@ -173,25 +188,31 @@ fn para(m: f32, c: f32, p: f32) -> f32 {
         if (c < bc) { bc = c; best = v; }
       }
     }
+    if (hasNet) {
+      let c = J(netV);
+      if (c < bc) { bc = c; best = netV; }
+    }
   } else {
     let pm = vec2i(u.b.xy) - 1;
     let pc = vec2i(floor(C * 0.125));
     pred = round(textureLoad(par, clamp(pc, vec2i(0), pm), 0).xy * 2.0);
-    var cand = array<vec2f, 7>(
+    var cand = array<vec2f, 8>(
       pred,
       round(textureLoad(par, clamp(pc + vec2i(1, 0), vec2i(0), pm), 0).xy * 2.0),
       round(textureLoad(par, clamp(pc - vec2i(1, 0), vec2i(0), pm), 0).xy * 2.0),
       round(textureLoad(par, clamp(pc + vec2i(0, 1), vec2i(0), pm), 0).xy * 2.0),
       round(textureLoad(par, clamp(pc - vec2i(0, 1), vec2i(0), pm), 0).xy * 2.0),
       vec2f(0.0),
+      vec2f(0.0),
       vec2f(0.0));
     var n = 6;
     if (u.b.w > 0.5) {
       let td = vec2f(textureDimensions(tmp));
       let tc = clamp(vec2i(floor(C / u.a.xy * td)), vec2i(0), vec2i(td) - 1);
-      cand[6] = round(textureLoad(tmp, tc, 0).xy * u.c.w);
-      n = 7;
+      cand[n] = round(textureLoad(tmp, tc, 0).xy * u.c.w);
+      n++;
     }
+    if (hasNet) { cand[n] = netV; n++; }
     for (var i = 0; i < n; i++) {
       let c = J(cand[i]);
       if (c < bc) { bc = c; best = cand[i]; }
@@ -225,7 +246,8 @@ fn para(m: f32, c: f32, p: f32) -> f32 {
 @group(0) @binding(0) var samp: sampler;
 @group(0) @binding(1) var F: texture_2d<f32>;   // this direction (raw)
 @group(0) @binding(2) var G: texture_2d<f32>;   // the other direction (raw)
-@group(0) @binding(3) var<uniform> u: U;        // a: level-0 size, flow size
+@group(0) @binding(3) var<uniform> u: U;        // a: level-0 size, flow size; b: hasNet, direction, occlusion scale (working px)
+@group(0) @binding(4) var netOcc: texture_2d<f32>; // FlowNet occlusion logits (A, B)
 
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let c = vec2i(floor(pos.xy));
@@ -250,7 +272,13 @@ fn para(m: f32, c: f32, p: f32) -> f32 {
   let ctr = textureLoad(F, c, 0);
   let C = (vec2f(c) + 0.5) * 4.0;
   let g = textureSampleLevel(G, samp, (C + v) / (4.0 * u.a.zw), 0.0).xy;
-  return vec4f(v, ctr.z, length(v + g));
+  var occ = length(v + g);
+  if (u.b.x > 0.5) {
+    // The network's occlusion (this direction's frame hidden in the other).
+    let l = textureSampleLevel(netOcc, samp, C / u.a.xy, 0.0).xy;
+    occ = max(occ, u.b.z / (1.0 + exp(-select(l.x, l.y, u.b.y > 0.5))));
+  }
+  return vec4f(v, ctr.z, occ);
 }
 `;
 

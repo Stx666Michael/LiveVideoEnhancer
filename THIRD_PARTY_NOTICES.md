@@ -15,6 +15,12 @@ Not third-party: the grid network is the author's own (LiveGameEnhancer), traine
 (polyhaven.com), which are CC0 (public domain). `test/fixtures/itm/photo.png` is derived from Poly Haven's
 "Abandoned Bakery" HDRI (CC0); the other fixture frames are generated.
 
+## Neural motion model (models/flownet/) and its test frames
+
+Not third-party: FlowNet is the author's own (LiveGameEnhancer), trained on synthetic layered motion made from HDR
+images from Poly Haven (polyhaven.com), which are CC0 (public domain). `test/fixtures/flownet/` is derived from Poly
+Haven's "Abandoned Bakery" HDRI (CC0).
+
 ## AMD FidelityFX Super Resolution 1.0
 
 The EASU (upscaling) and RCAS (sharpening) passes in `src/shaders/` follow the algorithms of

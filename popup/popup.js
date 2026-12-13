@@ -20,6 +20,10 @@
     balanced: 'Good motion edges at about half the cost.',
     performance: 'Lightest; for integrated GPUs and battery.',
   };
+  const FG_E_HINTS = {
+    neural: 'Neural motion: a small trained network (LiveGameEnhancer’s FlowNet) also proposes motion; the search still picks each block’s vector. Helps most on Balanced and Performance; costs about 2 ms more GPU time per video frame.',
+    search: '',
+  };
   const PCT = (v) => `${Math.round(v * 100)}%`;
   const FMT = {
     sharpness: PCT, hdrReach: PCT, hdrShaping: PCT, hdrWideColor: PCT, hdrColorLights: PCT, hdrStrength: PCT,
@@ -29,7 +33,7 @@
   };
   const SLIDERS = Object.keys(FMT);
   const CHECKS = ['upscaleEnabled', 'hdrEnabled', 'fgEnabled', 'fgAudioSync', 'animeRestore', 'compare', 'stats'];
-  const SELECTS = ['upscaleMode', 'hdrMode', 'hdrEngine', 'maxOutput', 'fgMultiplier', 'fgQuality'];
+  const SELECTS = ['upscaleMode', 'hdrMode', 'hdrEngine', 'maxOutput', 'fgMultiplier', 'fgQuality', 'fgEngine'];
 
   let s = null;
   let host = null;
@@ -55,8 +59,8 @@
     $('upBody').classList.toggle('off', !s.upscaleEnabled);
     $('hdrBody').classList.toggle('off', !s.hdrEnabled);
     $('fgBody').classList.toggle('off', !s.fgEnabled);
-    $('fgHint').textContent = `${FG_MULT_HINTS[s.fgMultiplier] || ''} ${FG_Q_HINTS[s.fgQuality] || ''} ` +
-      'The picture is shown about one video frame late.';
+    $('fgHint').textContent = [FG_MULT_HINTS[s.fgMultiplier], FG_Q_HINTS[s.fgQuality], FG_E_HINTS[s.fgEngine],
+      'The picture is shown about one video frame late.'].filter(Boolean).join(' ');
     $('fgAudioHint').textContent = s.fgAudioSync
       ? 'Delays the sound to match through Web Audio, after you have clicked the page once. Stays routed that way until the page reloads.'
       : '';
@@ -131,7 +135,7 @@
     // "HDR · Neural · peak 4× · display 2.0×" -> "Neural · peak 4× · display 2.0×"
     const tone = (st.tone || '').replace(/^HDR · /, '');
     let fgText = '';
-    if (fg) fgText = fg.note ? fg.note : `${fg.mode} · ${fg.tier}${fg.auto ? ' (auto)' : ''}`;
+    if (fg) fgText = fg.note ? fg.note : `${fg.mode} · ${fg.tier}${fg.auto ? ' (auto)' : ''}${fg.motion ? ` · ${fg.motion}` : ''}`;
     return head('ok', 'Active', chip) +
       `<div class="tiles">${tiles.join('')}</div>` +
       '<dl class="feats">' +

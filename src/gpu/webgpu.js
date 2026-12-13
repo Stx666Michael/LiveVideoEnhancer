@@ -398,6 +398,7 @@
       this.pass(enc, this.pipeline('final', finalTier, finalFmt, neural), fbg, finalView,
         readback ? { endOfPassWriteIndex: 1 } : null);
       if (fgOn) {
+        this.fg.engine = o.fg.engine || 'search';
         this.fg.encodeSource(enc, pre, sw, sh, o.fg.maxGap ?? 0.2,
           readback ? { querySet: this.qs, endOfPassWriteIndex: 2 } : null);
       }
@@ -408,6 +409,7 @@
         enc.copyBufferToBuffer(this.qResolve, 0, readback, 0, nq * 8);
       }
       dev.queue.submit([enc.finish()]);
+      if (fgOn) this.fg.afterSubmit();
 
       if (readback) {
         readback.mapAsync(GPUMapMode.READ).then(() => {

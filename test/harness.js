@@ -19,6 +19,7 @@
     fgEnabled: !!q.get('fg') && q.get('fg') !== 'off',
     fgMultiplier: q.get('fg') && q.get('fg') !== 'off' ? q.get('fg') : 'display',
     fgQuality: q.get('fgq') || 'auto',
+    ...(q.get('motion') ? { fgEngine: q.get('motion') } : {}),
   };
   const FPS = +(q.get('fps') || 30);
 

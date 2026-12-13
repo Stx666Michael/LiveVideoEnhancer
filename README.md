@@ -132,20 +132,36 @@ There are no game motion vectors here (as DLSS has), so motion is estimated from
 | Balanced | 640×360, both directions, sub-pixel | motion at time t chosen by a two-sided match |
 | Performance | 480×270, one direction | inline projection, bilinear fetch |
 
+| Motion | |
+|---|---|
+| Search (default) | Block matching alone, as in the table above |
+| Neural | Adds LiveGameEnhancer's FlowNet, a small trained motion network run on 512×288 copies of the video frames: its vectors become extra candidates on every level of the search, which still picks each block's vector, and its occlusion estimate joins the consistency check. About 2 ms more GPU time per video frame |
+
 **Measured** (`test/framegen.html`): scenes drawn at 96 fps; every 4th drawing (24 fps) goes through the real
 pipeline, the drawings in between are the truth. Luma PSNR in dB, mean of t = ¼, ½, ¾:
 
-| | Slow pan | Fast pan (40 px/frame) | Rotating star | Occlusion | Subtitles over pan (subtitle area) | Fade |
-|---|---|---|---|---|---|---|
-| Repeat (no frame generation) | 27.0 | 20.7 | 22.9 | 27.2 | 22.5 (30.9) | 29.1 |
-| Blend (cross-fade) | 28.7 | 22.2 | 24.9 | 28.9 | 24.3 (32.9) | 31.7 |
-| Performance | 41.2 | 36.8 | 37.7 | 46.4 | 34.4 (37.3) | 50.8 |
-| Balanced | **64.3** | 41.9 | 39.6 | 43.7 | 44.5 (41.8) | **52.9** |
-| Quality | 54.0 | **48.1** | **40.0** | 45.6 | **49.0 (42.8)** | 48.4 |
+| | Slow pan | Fast pan (40 px/frame) | Rotating star | Occlusion | Fast ball (60 px/frame) | Subtitles over pan (subtitle area) | Fade |
+|---|---|---|---|---|---|---|---|
+| Repeat (no frame generation) | 27.0 | 20.7 | 22.9 | 27.2 | 30.1 | 22.5 (30.9) | 29.1 |
+| Blend (cross-fade) | 28.7 | 22.2 | 24.9 | 28.9 | 32.3 | 24.3 (32.9) | 31.7 |
+| Performance | 41.2 | 36.8 | 37.7 | 46.4 | **43.8** | 34.4 (37.3) | 50.8 |
+| Performance + Neural | 46.5 | 37.8 | 37.7 | 46.8 | **43.8** | 34.2 (37.3) | 51.5 |
+| Balanced | **64.3** | 41.9 | 39.6 | 43.7 | 41.8 | 44.5 (41.8) | 52.9 |
+| Balanced + Neural | **64.3** | 47.2 | 39.6 | **47.4** | **43.8** | **49.6** (42.0) | **54.2** |
+| Quality | 54.0 | **48.1** | **40.0** | 45.6 | 43.4 | 49.0 (**42.8**) | 48.4 |
+| Quality + Neural | 54.6 | 47.8 | **40.0** | 45.4 | 43.7 | 45.6 (**42.8**) | 48.5 |
 
 Scene cuts are detected and show the nearest real frame (no blended frame). GPU time on an Apple Silicon Mac,
-1080p source → 4K output: motion search 0.8 / 2.2 / 3.0 ms per *source* frame, each generated frame 0.8 / 0.9 /
-1.9 ms (Performance / Balanced / Quality). Displays that repeat a phase (e.g. 2× on 120 Hz) skip the GPU work.
+1080p source → 4K output: motion search 0.7 / 1.9 / 2.7 ms per *source* frame (Neural adds 2.2–2.3 ms for the
+network), each generated frame 0.7 / 0.9 / 1.8 ms (Performance / Balanced / Quality). Displays that repeat a phase
+(e.g. 2× on 120 Hz) skip the GPU work.
+
+**Neural motion** helps most where the search is weakest: averaged over the seven moving scenes, +1.8 dB on Balanced
+and +1.0 dB on Performance (fast pan on Balanced +5.3, slow pan on Performance +5.3, occlusion on Balanced +3.7). On
+Quality it is neutral, except *Subtitles over pan* (−3.4 dB), where its vectors win a few blocks next to the left
+edge, where content is leaving the frame. It does not rescue small, fast objects: at its 512×288 input a ball 40 px
+across moving 120 px per frame is a few pixels wide and moves several times its size, and the network reports the
+background's motion there. So Search stays the default.
 
 - **Latency**: the picture is shown about 1.2 source frames late (50 ms at 24 fps), so the next real frame is already
   there. **Keep audio in sync** (off by default) delays the sound to match through Web Audio, once you have clicked
@@ -181,6 +197,14 @@ Scene cuts are detected and show the nearest real frame (no blended frame). GPU 
   duplicate, confidence). Per displayed frame: motion at time t, then a warp of both frames into the canvas.
   Fragment passes only (no compute or atomics), so Metal and D3D12 behave alike; the search uses `textureGather` and
   fp16 where available. Its pipelines compile asynchronously; until they're ready the plain path keeps running.
+- Neural motion (`src/gpu/flownet.js`, shaders in `src/shaders/flownet.js`): LiveGameEnhancer's FlowNet (684k
+  parameters, fp16 weights in `models/flownet/`) as WebGPU compute passes in the same command encoder, before the
+  search. Per source frame its encoder runs once on a 512×288 area average of `pre`, and its features are kept per
+  history slot, so each pair needs only the decoder: three cost volumes (±64 / ±32 / ±8 input px), convolutions and
+  2× upsampling, giving motion both ways and occlusion at 128×72. Each convolution thread computes several pixels ×
+  output channels, and on the small, deep layers a workgroup splits the input channels and sums in shared memory:
+  1.9 ms per pair on an Apple Silicon GPU, down from 4.0 ms one output per thread. The network was trained for the
+  Neural Engine in LiveGameEnhancer; a web page can't reach the Neural Engine, so here it runs on the GPU.
 - Pacing (`src/pacing.js`): `requestVideoFrameCallback` gives each frame's display time and media time; a
   `requestAnimationFrame` loop maps each refresh to media time (minus the delay), picks the frame pair and phase,
   never steps back in time, and skips refreshes whose frame is already on screen. The loop stops while paused, hidden,
@@ -213,10 +237,13 @@ Scene cuts are detected and show the nearest real frame (no blended frame). GPU 
 Serve the folder (`python3 -m http.server 8766`) and open:
 
 - `test/harness.html`: the content script on a generated test video. `?up=quality|anime|fast|performance|off`,
-  `&hdr=auto|hdr|sdr|off`, `&engine=neural|classic`, `&fg=2|3|4|display`, `&fgq=auto|quality|balanced|performance`, `&fps=24`,
+  `&hdr=auto|hdr|sdr|off`, `&engine=neural|classic`, `&fg=2|3|4|display`, `&fgq=auto|quality|balanced|performance`, `&motion=neural|search`, `&fps=24`,
   `&backend=webgl2`, `&compare=0`, `&src=<video url>`.
 - `test/framegen.html`: the frame generation measurements above. `?tier=balanced` runs one tier, `?notime` skips the
-  timing, `?noauto` only loads the helpers (`__fg.score(scene, tier)` with `__VU.FG_TUNING` changed live, for tuning).
+  timing, `?engine=search|neural` one motion engine, `?noauto` only loads the helpers (`__fg.score(scene, tier, engine)`
+  with `__VU.FG_TUNING` changed live, for tuning).
+- `test/flownet.html`: the neural motion network against LiveGameEnhancer's PyTorch output (flow both ways and
+  occlusion: max 0.031 px and 0.008 off) and its GPU time per pair. `?profile` times each layer.
 - `test/quality.html`: the upscaling measurements above. Put six PNG photos in `test/local/0.png`…`5.png` for the
   real-photo scene.
 - `test/hdr.html`: the HDR measurements above (needs an HDR-capable browser and screen); `?engine=neural` for the
@@ -233,6 +260,9 @@ To update the neural HDR model (with a checkout of LiveGameEnhancer next to this
 torch): `../LiveGameEnhancer/training/.venv/bin/python tools/export_itm_weights.py` (reads `training/runs_v2/best.pt`, writes
 `models/itm/itm_grid.bin` + `.json`), then `../LiveGameEnhancer/training/.venv/bin/python tools/make_itm_fixture.py` and
 `test/itm.html`.
+
+To update the neural motion model the same way: `tools/export_flownet_weights.py` (reads `training/runs_fg/best.pt`,
+writes `models/flownet/flownet.bin` + `.json`), then `tools/make_flownet_fixture.py` and `test/flownet.html`.
 
 ## Credits and licences
 

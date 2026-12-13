@@ -1,0 +1,227 @@
+{
+ "model": "LiveGameEnhancer FlowNet (bidirectional motion + occlusion, cost volumes, no warping)",
+ "source": "LiveGameEnhancer training/runs_fg/best.pt",
+ "step": 10000,
+ "val": {
+  "psnr_net": 26.0152,
+  "psnr_blend": 21.6492,
+  "psnr_repeat": 19.9921,
+  "epe": 4.3458
+ },
+ "dtype": "float16-le",
+ "count": 684494,
+ "input": [
+  512,
+  288
+ ],
+ "output": {
+  "w": 128,
+  "h": 72,
+  "channels": "flow A->B xy, flow B->A xy (512-px units), occlusion logits A, B"
+ },
+ "radii": {
+  "l4": 4,
+  "l3": 4,
+  "l2": 2
+ },
+ "layers": [
+  {
+   "name": "e1a",
+   "cout": 16,
+   "cin": 3,
+   "k": 3,
+   "stride": 2,
+   "pad": 1,
+   "relu": true,
+   "w": 0,
+   "b": 432
+  },
+  {
+   "name": "e1b",
+   "cout": 16,
+   "cin": 16,
+   "k": 3,
+   "stride": 1,
+   "pad": 1,
+   "relu": true,
+   "w": 448,
+   "b": 2752
+  },
+  {
+   "name": "e2a",
+   "cout": 32,
+   "cin": 16,
+   "k": 3,
+   "stride": 2,
+   "pad": 1,
+   "relu": true,
+   "w": 2768,
+   "b": 7376
+  },
+  {
+   "name": "e2b",
+   "cout": 32,
+   "cin": 32,
+   "k": 3,
+   "stride": 1,
+   "pad": 1,
+   "relu": true,
+   "w": 7408,
+   "b": 16624
+  },
+  {
+   "name": "e3a",
+   "cout": 48,
+   "cin": 32,
+   "k": 3,
+   "stride": 2,
+   "pad": 1,
+   "relu": true,
+   "w": 16656,
+   "b": 30480
+  },
+  {
+   "name": "e3b",
+   "cout": 48,
+   "cin": 48,
+   "k": 3,
+   "stride": 1,
+   "pad": 1,
+   "relu": true,
+   "w": 30528,
+   "b": 51264
+  },
+  {
+   "name": "e4a",
+   "cout": 64,
+   "cin": 48,
+   "k": 3,
+   "stride": 2,
+   "pad": 1,
+   "relu": true,
+   "w": 51312,
+   "b": 78960
+  },
+  {
+   "name": "e4b",
+   "cout": 64,
+   "cin": 64,
+   "k": 3,
+   "stride": 1,
+   "pad": 1,
+   "relu": true,
+   "w": 79024,
+   "b": 115888
+  },
+  {
+   "name": "d4a",
+   "cout": 96,
+   "cin": 209,
+   "k": 3,
+   "stride": 1,
+   "pad": 1,
+   "relu": true,
+   "w": 115952,
+   "b": 296528
+  },
+  {
+   "name": "d4b",
+   "cout": 96,
+   "cin": 96,
+   "k": 3,
+   "stride": 1,
+   "pad": 1,
+   "relu": true,
+   "w": 296624,
+   "b": 379568
+  },
+  {
+   "name": "d4c",
+   "cout": 64,
+   "cin": 96,
+   "k": 3,
+   "stride": 1,
+   "pad": 1,
+   "relu": true,
+   "w": 379664,
+   "b": 434960
+  },
+  {
+   "name": "h4",
+   "cout": 4,
+   "cin": 64,
+   "k": 3,
+   "stride": 1,
+   "pad": 1,
+   "relu": false,
+   "w": 435024,
+   "b": 437328
+  },
+  {
+   "name": "d3a",
+   "cout": 64,
+   "cin": 245,
+   "k": 3,
+   "stride": 1,
+   "pad": 1,
+   "relu": true,
+   "w": 437332,
+   "b": 578452
+  },
+  {
+   "name": "d3b",
+   "cout": 48,
+   "cin": 64,
+   "k": 3,
+   "stride": 1,
+   "pad": 1,
+   "relu": true,
+   "w": 578516,
+   "b": 606164
+  },
+  {
+   "name": "h3",
+   "cout": 4,
+   "cin": 48,
+   "k": 3,
+   "stride": 1,
+   "pad": 1,
+   "relu": false,
+   "w": 606212,
+   "b": 607940
+  },
+  {
+   "name": "d2a",
+   "cout": 48,
+   "cin": 141,
+   "k": 3,
+   "stride": 1,
+   "pad": 1,
+   "relu": true,
+   "w": 607944,
+   "b": 668856
+  },
+  {
+   "name": "d2b",
+   "cout": 32,
+   "cin": 48,
+   "k": 3,
+   "stride": 1,
+   "pad": 1,
+   "relu": true,
+   "w": 668904,
+   "b": 682728
+  },
+  {
+   "name": "h2",
+   "cout": 6,
+   "cin": 32,
+   "k": 3,
+   "stride": 1,
+   "pad": 1,
+   "relu": false,
+   "w": 682760,
+   "b": 684488
+  }
+ ]
+}

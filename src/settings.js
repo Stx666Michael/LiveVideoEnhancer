@@ -31,6 +31,7 @@
     fgEnabled: false,
     fgMultiplier: 'display', // '2' | '3' | '4' | 'display' (a new frame every refresh)
     fgQuality: 'auto',     // auto | quality | balanced | performance
+    fgEngine: 'search',    // motion: search (block matching) | neural (plus LiveGameEnhancer's FlowNet)
     fgAudioSync: false,    // delay the sound to match (Web Audio)
     // Shared
     compare: false,
