@@ -71,7 +71,7 @@ FSRCNNX 16 15–17 ms (fits 24/30 fps video; Auto steps down for 60 fps). HDR ad
 
 ### Neural engine
 
-The small trained network from LiveGameHDR (the author's macOS SDR→HDR app for games), run in WebGPU compute
+The small trained network from LiveGameHDR (the author's macOS SDR→HDR app for games), model v2, run in WebGPU compute
 (`src/gpu/itm.js`, shaders in `src/shaders/itm.js`). HDRNet-style: a CNN looks at a 256×144 thumbnail of the video
 and predicts a 16×9×8 bilateral grid of 3×4 colour transforms; the final pass looks up each pixel's transform by
 position and brightness and applies it in linear light.
@@ -90,21 +90,24 @@ position and brightness and applies it in linear light.
 **Parity** (`test/itm.html`, against LiveGameHDR's PyTorch code on four frames: two synthetic, a Poly Haven photo,
 and one smaller than the thumbnail): thumbnails identical apart from exact rounding ties (an area whose average lies
 exactly between two 8-bit levels); grid error equal to PyTorch's own fp32 → fp16-weights difference (max
-1.5–4.5×10⁻³ on values up to ±14.6); per-pixel output within 0.26 % of PyTorch (0.25 % with the half-float grid),
+0.5–2.8×10⁻³ on values up to ±15.6); per-pixel output within 0.18 % of PyTorch (0.25 % with the half-float grid),
 and the same after mapping to a 4× display; grid smoothing exact, scene cuts included. On real 1080p game-trailer
-frames through the whole extension pipeline (video import, dither, final pass) luminance is within 0.4–0.5 %
-(median) of PyTorch's.
+frames through the whole extension pipeline (video import, dither, final pass) luminance is within 0.4 % (median,
+1.6 % at most) of PyTorch's.
 
 **Cost** (Apple Silicon Mac, timestamp queries): the network pass is 0.6–0.7 ms for 1080p video and 0.8–0.9 ms for
 4K video (the thumbnail reads every video pixel), at most 30 times a second. Per frame without it, pre + final pass:
 1080p → 1080p 0.65 ms (classic, with its analysis, 0.64 ms), 1080p → 4K 2.2 ms (1.9 ms), 4K → 4K 2.6 ms (2.7 ms).
 
-**Measured** with `test/hdr.html?engine=neural` (same scenes as above, peak 4×): greys 1.21–1.38×, skin
-1.23–1.46×, a 6 px light in a dark scene 1.72×, half-frame white area 1.19×, rim vs. middle 0.93, lamp vs. white
-disc 2.75× vs. 1.88×, moving light 1.4 % frame to frame, banding 1.0‰ (1.7‰ without debanding). On game-trailer
-footage it lifts shadows and dark midtones (1.3–1.75×) and keeps highlights moderate (99th percentile 1.1–2.0× vs.
-classic's 2–3.6×). The network was trained on game frames tone-mapped from HDR photos (ACES, Reinhard, Hable, clip),
-not on film or video grading; for a highlight-forward look, switch to Classic.
+**Measured** with `test/hdr.html?engine=neural` (same scenes as above, peak 4×): greys 0.996–1.003×, skin
+0.96–1.01×, a 6 px light in a dark scene 1.32×, half-frame white area 1.41×, rim vs. middle 0.87, lamp vs. white
+disc 3.38× vs. 3.57×, moving light 0.6 % frame to frame, banding 0.7‰ (1.6‰ without debanding). On game-trailer
+footage shadows and midtones stay exactly as they are (×1.00) and only the brightest parts expand: pixels near SDR
+white 1.0–1.8× (classic 2.2–3.9×), highlight 99th percentile 0.9–1.9× (classic 2.6–3.7×). Model v2 was trained to
+leave everything below a knee at 40 % linear alone and expand above it, on game frames tone-mapped from HDR photos
+and, for 40 % of samples, video-style SDR (Rec.709/BT.1886, filmic grades, 4:2:0, limited range, noise). In the
+synthetic scenes it gives small lights less and large bright surfaces more than Classic does; for a
+highlight-forward look, switch to Classic.
 
 **Measured** (`test/hdr.html`, peak 4x, linear output read back from the GPU): greys 0.999–1.03x, skin 1.00–1.08x
 (without skin protection the lightest would get ~1.8x), a 6 px light in a dark scene 3.6x (peak eased into the 4x
@@ -227,7 +230,7 @@ Serve the folder (`python3 -m http.server 8766`) and open:
 To update a network: replace its `.glsl` in `third_party/`, then `node tools/mpv-to-ir.mjs third_party/<dir>/<file>.glsl`.
 
 To update the neural HDR model (with a checkout of LiveGameHDR next to this folder; uses its Python venv, which has
-torch): `../LiveGameHDR/training/.venv/bin/python tools/export_itm_weights.py` (reads `training/runs/best.pt`, writes
+torch): `../LiveGameHDR/training/.venv/bin/python tools/export_itm_weights.py` (reads `training/runs_v2/best.pt`, writes
 `models/itm/itm_grid.bin` + `.json`), then `../LiveGameHDR/training/.venv/bin/python tools/make_itm_fixture.py` and
 `test/itm.html`.
 

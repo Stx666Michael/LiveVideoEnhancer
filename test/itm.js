@@ -220,6 +220,11 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     const flat = (v) => rgbaTexture(64, 36, new Uint8Array(64 * 36 * 4).fill(v));
     await expectBlend('→ a black frame, 33 ms later', flat(0), 33.3);
     await expectBlend('→ a white frame, 33 ms later', flat(255), 33.3);
+    // Model v2 keeps midtones as they are, so real scene changes rarely move
+    // the grid past 0.25: shift the stored grid by 1 to reach the scene-cut rule.
+    const held = await readBuf(runner.acc, NC * GD * GH * GW);
+    dev.queue.writeBuffer(runner.acc, 0, held.map((v) => v + 1));
+    await expectBlend('stored grid shifted by 1 → white frame, 33 ms later', flat(255), 33.3);
   }
   show();
 

@@ -155,7 +155,7 @@
       this.device = device;
       this.entry = null;    // loaded on first use
       const { GW, GH, GD, NC } = VU.ITM.SPEC;
-      this.acc = device.createBuffer({ label: 'itm grid', size: GW * GH * GD * NC * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+      this.acc = device.createBuffer({ label: 'itm grid', size: GW * GH * GD * NC * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST }); // COPY_DST: test/itm.js seeds it
       this.grid = device.createTexture({
         label: 'itm grid', size: [GW, GH, 3 * GD], dimension: '3d', format: VU.ITM.gridFormat(device),
         usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC,

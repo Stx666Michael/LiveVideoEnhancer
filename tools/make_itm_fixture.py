@@ -94,7 +94,7 @@ def scene_photo(W=640, H=360):
 
 
 def main():
-    ck = torch.load(TRAIN / "runs" / "best.pt", map_location="cpu", weights_only=False)
+    ck = torch.load(TRAIN / "runs_v2" / "best.pt", map_location="cpu", weights_only=False)
     net = GridNet().eval()
     net.load_state_dict(ck["net"])
     net16 = GridNet().eval()

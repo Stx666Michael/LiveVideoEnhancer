@@ -7,7 +7,7 @@ where each one's numbers are in the .bin). src/gpu/itm.js reads both.
 Run with LiveGameHDR's venv (it has torch), from anywhere:
 
   ../LiveGameHDR/training/.venv/bin/python tools/export_itm_weights.py \
-      [--ckpt ../LiveGameHDR/training/runs/best.pt]
+      [--ckpt ../LiveGameHDR/training/runs_v2/best.pt] [--version v2]
 """
 import argparse
 import json
@@ -17,7 +17,7 @@ import numpy as np
 import torch
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_CKPT = ROOT.parent / "LiveGameHDR" / "training" / "runs" / "best.pt"
+DEFAULT_CKPT = ROOT.parent / "LiveGameHDR" / "training" / "runs_v2" / "best.pt"
 OUT = ROOT / "models" / "itm"
 
 # (state_dict prefix, stride, ReLU after, role). Order = evaluation order;
@@ -40,6 +40,7 @@ LAYERS = [
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ckpt", type=Path, default=DEFAULT_CKPT)
+    ap.add_argument("--version", default="v2", help="model version named in the manifest")
     args = ap.parse_args()
     ck = torch.load(args.ckpt, map_location="cpu", weights_only=False)
     sd = ck["net"]
@@ -65,7 +66,7 @@ def main():
     (OUT / "itm_grid.bin").write_bytes(flat.tobytes())
     manifest = {
         "model": "LiveGameHDR GridNet (HDRNet-style bilateral grid, 3x4 affine per cell)",
-        "source": "LiveGameHDR training/runs/best.pt",
+        "source": f"LiveGameHDR model {args.version} (training/{args.ckpt.parent.name}/{args.ckpt.name})",
         "step": int(ck.get("step", 0)),
         "val_log_l1": float(ck["val"]) if "val" in ck else None,
         "dtype": "float16-le",
